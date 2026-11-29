@@ -12,11 +12,30 @@ struct PortRow: Identifiable, Equatable {
     let isOnline: Bool
 }
 
+/// What the port list warns of.
+struct PortStatus: Equatable {
+    /// The source is there but could not be connected.
+    let linkFailed: Bool
+    /// Messages lost since the last reset.
+    let lost: Int
+}
+
+/// Of a checkbox that stands for several others.
+enum CheckState {
+    case off, mixed, on
+}
+
 /// The ports of a device.
 struct PortGroup: Identifiable, Equatable {
     let deviceName: String
     let ports: [PortRow]
     var id: String { deviceName }
+
+    /// Of the device's checkbox.
+    func checkState(selected: Set<PortID>) -> CheckState {
+        let count = ports.filter { selected.contains($0.id) }.count
+        return count == 0 ? .off : count == ports.count ? .on : .mixed
+    }
 
     /// The sources by device, and the selected ports that are away, so that they can be deselected.
     static func groups(of sources: [MIDISourceInfo], settings: AppSettings) -> [PortGroup] {

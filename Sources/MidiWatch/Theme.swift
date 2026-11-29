@@ -27,7 +27,11 @@ struct ThemeColor: Equatable, Sendable {
 enum Theme {
     static let background = ThemeColor(0x10151B)
     static let panel = ThemeColor(0x1A222C)
+    /// The line around a panel.
+    static let panelEdge = ThemeColor(0x2E3A47)
     static let accent = ThemeColor(0x5DDBBD)
+    /// A lamp that is not lit.
+    static let lampOff = ThemeColor(0x3A4754)
 
     /// Of the channels 1 to 16.
     static let channels = [

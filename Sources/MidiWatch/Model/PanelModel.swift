@@ -99,6 +99,13 @@ final class PanelModel: Identifiable {
         PanelRules.hasPanel(firstSeen: firstSeen, seen: live.seenKinds.keys, enabled: settings.enabledKinds)
     }
 
+    /// The time of the newest message that the panel shows, 0 when there is none. The clock does not
+    /// count, as it never ends.
+    var shownActivity: Double {
+        guard frozen == nil else { return 0 }
+        return live.seenKinds.filter { $0.key != .clock && settings.enabledKinds.contains($0.key) }.values.max() ?? 0
+    }
+
     func needsRead(_ summary: PortSummary) -> Bool { summary.version != version }
 
     /// `snapshot` is nil when it did not change, see `needsRead`.
@@ -133,9 +140,9 @@ final class PanelModel: Identifiable {
         needsRebuild = true
     }
 
-    /// Builds what is displayed, if it may have changed.
-    func rebuildIfNeeded(time: DisplayTime) {
-        guard needsRebuild else { return }
+    /// Builds what is displayed, if it may have changed; then it returns true.
+    func rebuildIfNeeded(time: DisplayTime) -> Bool {
+        guard needsRebuild else { return false }
         needsRebuild = false
         rebuilds += 1
         let port = frozen?.port ?? live
@@ -153,6 +160,7 @@ final class PanelModel: Identifiable {
                 shown?.port ?? live, settings, channelCount: ids.count - 1, frozenTime: shown?.time
             )
         }
+        return true
     }
 
     /// Lamps and tempo depend also on the time.

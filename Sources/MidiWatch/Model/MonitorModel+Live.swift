@@ -13,8 +13,9 @@ extension MonitorModel {
         // A change that comes before the model is there waits in the stream.
         let (changes, changed) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         let capture = MIDICapture(onSetupChanged: { changed.yield() })
+        let directory = SettingsStore.directory(environment: ProcessInfo.processInfo.environment)
         let model = MonitorModel(
-            engine: MonitorEngine(capture: capture), sources: MIDISources.all, store: SettingsStore()
+            engine: MonitorEngine(capture: capture), sources: MIDISources.all, store: SettingsStore(directory: directory)
         )
         Task { @MainActor [weak model] in
             for await _ in changes { model?.sourcesChanged() }

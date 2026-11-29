@@ -297,13 +297,18 @@ public final class SettingsStore: Sendable {
     private let queue = DispatchQueue(label: "MidiWatch.SettingsStore", qos: .utility)
     private static let log = Logger(subsystem: "MidiWatch", category: "Settings")
 
-    /// `~/Library/Application Support/MidiWatch`.
-    public static var defaultDirectory: URL {
-        URL.applicationSupportDirectory.appending(path: "MidiWatch", directoryHint: .isDirectory)
+    /// `~/Library/Application Support/MidiWatch`, unless the environment variable
+    /// `MIDIWATCH_SETTINGS_DIR` names another directory: with it the app can be tried out without
+    /// touching the user's settings.
+    public static func directory(environment: [String: String]) -> URL {
+        if let path = environment["MIDIWATCH_SETTINGS_DIR"], !path.isEmpty {
+            return URL(filePath: path, directoryHint: .isDirectory)
+        }
+        return URL.applicationSupportDirectory.appending(path: "MidiWatch", directoryHint: .isDirectory)
     }
 
     /// Changes within `delay` seconds are written together.
-    public convenience init(directory: URL = defaultDirectory, delay: Double = 0.5) {
+    public convenience init(directory: URL, delay: Double = 0.5) {
         self.init(directory: directory, delay: delay, retryDelay: 5, files: Files())
     }
 

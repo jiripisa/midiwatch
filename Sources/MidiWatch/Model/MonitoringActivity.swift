@@ -1,13 +1,15 @@
 import Foundation
 
 /// Keeps the system from slowing the app down while it monitors: App Nap would stall the engine,
-/// and messages would be lost. The display and the system may still go to sleep.
+/// and messages would be lost. The system may still go to sleep, and the display too, unless
+/// `keepsDisplayAwake`.
 @MainActor
 final class MonitoringActivity {
 
     private let begin: (ProcessInfo.ActivityOptions) -> any NSObjectProtocol
     private let end: (any NSObjectProtocol) -> Void
-    private var token: (any NSObjectProtocol)?
+    private var monitoring: (any NSObjectProtocol)?
+    private var display: (any NSObjectProtocol)?
 
     init(
         begin: @escaping (ProcessInfo.ActivityOptions) -> any NSObjectProtocol,
@@ -26,15 +28,26 @@ final class MonitoringActivity {
     }
 
     /// Whether monitoring is on.
-    var isOn: Bool {
-        get { token != nil }
-        set {
-            if newValue, token == nil {
-                token = begin([.userInitiatedAllowingIdleSystemSleep, .latencyCritical])
-            } else if !newValue, let token {
-                end(token)
-                self.token = nil
-            }
+    var isOn = false {
+        didSet { update() }
+    }
+
+    /// Whether the display stays awake while monitoring is on.
+    var keepsDisplayAwake = false {
+        didSet { update() }
+    }
+
+    private func update() {
+        hold(&monitoring, isOn, [.userInitiatedAllowingIdleSystemSleep, .latencyCritical])
+        hold(&display, isOn && keepsDisplayAwake, .idleDisplaySleepDisabled)
+    }
+
+    private func hold(_ token: inout (any NSObjectProtocol)?, _ isHeld: Bool, _ options: ProcessInfo.ActivityOptions) {
+        if isHeld, token == nil {
+            token = begin(options)
+        } else if !isHeld, let held = token {
+            end(held)
+            token = nil
         }
     }
 }

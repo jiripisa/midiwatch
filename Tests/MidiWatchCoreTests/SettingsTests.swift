@@ -588,4 +588,11 @@ struct SettingsStoreTests {
             }
         }
     }
+
+    @Test("MIDIWATCH_SETTINGS_DIR takes the place of the settings directory", arguments: [nil, ""])
+    func directoryOverride(none: String?) {
+        #expect(SettingsStore.directory(environment: ["MIDIWATCH_SETTINGS_DIR": "/tmp/elsewhere"]).path == "/tmp/elsewhere")
+        let usual = SettingsStore.directory(environment: none.map { ["MIDIWATCH_SETTINGS_DIR": $0] } ?? [:])
+        #expect(usual.path.hasSuffix("/Library/Application Support/MidiWatch"))
+    }
 }

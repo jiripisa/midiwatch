@@ -10,6 +10,12 @@ let portA = PortID(rawValue: 1), portB = PortID(rawValue: 2)
 final class FakeCapture: CaptureSource {
 
     private let state = Mutex((rings: [PortID: PacketRing](), connects: [PortID]()))
+    private let failing = Mutex(Set<PortID>())
+    /// The ports whose sources refuse.
+    var fails: Set<PortID> {
+        get { failing.withLock { $0 } }
+        set { failing.withLock { $0 = newValue } }
+    }
 
     func connect(_ port: PortID) throws -> PacketRing {
         state.withLock { state in
@@ -20,7 +26,10 @@ final class FakeCapture: CaptureSource {
         }
     }
 
-    func linkStatus(_ port: PortID) -> LinkStatus? { state.withLock { $0.rings[port] == nil ? nil : .linked } }
+    func linkStatus(_ port: PortID) -> LinkStatus? {
+        let status: LinkStatus = fails.contains(port) ? .failed : .linked
+        return state.withLock { $0.rings[port] == nil ? nil : status }
+    }
     func disconnect(_ port: PortID) { state.withLock { $0.rings[port] = nil } }
     func disconnectAll() { state.withLock { $0.rings.removeAll() } }
 
@@ -109,6 +118,20 @@ final class Rig {
         while (engine.summaries().first { $0.id == port }?.lastActivity ?? 0) < newest - 1e-8 {
             if ContinuousClock.now >= deadline { throw RigError.notApplied }
             try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
+    /// Fills the port's ring faster than the engine empties it, so that messages are lost.
+    func overflow(_ port: PortID = portA) async throws {
+        guard let ring = capture.ring(port) else { throw RigError.notConnected }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while model.portStatus[port] == nil {
+            if ContinuousClock.now >= deadline { throw RigError.notApplied }
+            for _ in 0..<(1 << 14) {
+                _ = ring.push(RawPacket(timestamp: mach_absolute_time(), wordCount: 1, words: (cc(1, 1), 0, 0, 0)))
+            }
+            try await Task.sleep(for: .milliseconds(5))
+            model.refresh()
         }
     }
 

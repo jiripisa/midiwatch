@@ -2,6 +2,23 @@ import Foundation
 import MidiWatchCore
 import Observation
 
+/// What "Follow activity" asks the canvas to do; a new one is never equal to the last one.
+struct ScrollRequest: Equatable {
+    let port: PortID
+    fileprivate let number: Int
+}
+
+/// Why no panel is shown on the canvas.
+enum EmptyCanvas {
+    /// Stopped, and there is nothing to start.
+    case nothingSelected
+    case stopped
+    /// Nothing has been received yet.
+    case waiting
+    /// All panels are hidden.
+    case allHidden
+}
+
 /// What the window shows and does. The views read it, change `settings`, and call its methods; the
 /// display link calls `refresh` each frame.
 @MainActor
@@ -15,6 +32,10 @@ final class MonitorModel {
     private(set) var portGroups: [PortGroup] = []
     /// The ports whose activity lamp in the port list is lit, whatever is filtered or muted.
     private(set) var activePorts: Set<PortID> = []
+    /// Of the selected ports with something to warn of.
+    private(set) var portStatus: [PortID: PortStatus] = [:]
+    /// Set when the canvas is to scroll to a panel.
+    private(set) var scrollRequest: ScrollRequest?
     /// The port whose clock makes the grid of the rolls; nil when the grid is in seconds.
     private(set) var gridPort: PortID?
     /// The selected ports that have sent a clock, in the order they were first seen.
@@ -33,6 +54,7 @@ final class MonitorModel {
     @ObservationIgnored private var isAvailable: [PortID: Bool] = [:]
     /// Of all selected ports with a state, also those that have no panel.
     @ObservationIgnored private var ports: [PortID: PanelModel] = [:]
+    @ObservationIgnored private var follow = FollowActivity()
     /// As of the last refresh.
     @ObservationIgnored private var time: DisplayTime
 
@@ -48,7 +70,34 @@ final class MonitorModel {
         settings = store.load()
         time = DisplayTime(now: engine.now, grid: nil)
         engine.setSelection(settings.selectedPorts)
+        activity.keepsDisplayAwake = settings.keepDisplayAwake
         sourcesChanged()
+    }
+
+    // MARK: What the controls show
+
+    var canStart: Bool { !isRunning && !settings.selectedPorts.isEmpty }
+    var canStop: Bool { isRunning }
+    /// Whether anything is shown.
+    var canReset: Bool { !panels.isEmpty || portStatus.values.contains { $0.lost > 0 } }
+
+    /// The panels on the canvas, in the order they were first seen.
+    var shownPanels: [PanelModel] { panels.filter { !$0.settings.isHidden } }
+    /// The panels that are strips, in the order they were first seen.
+    var hiddenPanels: [PanelModel] { panels.filter(\.settings.isHidden) }
+
+    /// Nil when there are panels on the canvas.
+    var emptyCanvas: EmptyCanvas? {
+        guard shownPanels.isEmpty else { return nil }
+        if !panels.isEmpty { return .allHidden }
+        if isRunning { return .waiting }
+        return canStart ? .stopped : .nothingSelected
+    }
+
+    /// The ports to choose the main clock from: those with a clock, and the chosen one.
+    var clockChoices: [PortID] {
+        guard let chosen = settings.mainClock, !clockPorts.contains(chosen) else { return clockPorts }
+        return clockPorts + [chosen]
     }
 
     // MARK: Actions
@@ -68,6 +117,15 @@ final class MonitorModel {
         refresh()
     }
 
+    /// What the space bar does.
+    func toggleMonitoring() {
+        if isRunning {
+            stop()
+        } else if canStart {
+            start()
+        }
+    }
+
     /// Removes all panels; they return with their next message.
     func reset() {
         engine.reset()
@@ -82,6 +140,27 @@ final class MonitorModel {
         } else {
             settings.selectedPorts.subtract(ports)
         }
+    }
+
+    /// Selects all ports of a device, or none when all of them are.
+    func toggle(_ group: PortGroup) {
+        setSelected(group.ports.map(\.id), group.checkState(selected: settings.selectedPorts) != .on)
+    }
+
+    /// An empty name, or the one the source has, removes the user's.
+    func rename(_ port: PortID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings[port].displayName = name.isEmpty || name == settings.ports[port]?.portName ? nil : name
+    }
+
+    /// The user began or ended to scroll the canvas.
+    func userScrolling(_ isScrolling: Bool) {
+        follow.userScrolling(isScrolling, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// The canvas moved, for whatever reason.
+    func canvasMoved() {
+        follow.moved(now: ProcessInfo.processInfo.systemUptime)
     }
 
     /// Writes settings that wait to be written. To be called when the app quits.
@@ -105,8 +184,10 @@ final class MonitorModel {
         }
     }
 
-    /// Brings everything up to date. Cheap when nothing changed.
-    func refresh() {
+    /// Brings everything up to date, and returns whether anything changed. Cheap when nothing did.
+    @discardableResult
+    func refresh() -> Bool {
+        var hasChanged = false
         let summaries = engine.summaries().filter { settings.selectedPorts.contains($0.id) }
         let known = Set(summaries.map(\.id))
         for id in ports.keys where !known.contains(id) { ports[id] = nil }
@@ -121,10 +202,12 @@ final class MonitorModel {
         let now = engine.now
         updateGrid(now)
         for panel in ports.values {
-            panel.rebuildIfNeeded(time: time)
+            if panel.rebuildIfNeeded(time: time) { hasChanged = true }
             panel.updateTime(now: now, isRunning: isRunning)
         }
-        updateLists(now)
+        if updateLists(now) { hasChanged = true }
+        updateFollow(now)
+        return hasChanged
     }
 
     // MARK: Queries
@@ -153,6 +236,7 @@ final class MonitorModel {
     private func settingsChanged(from old: AppSettings) {
         guard settings != old else { return }
         store.save(settings)
+        activity.keepsDisplayAwake = settings.keepDisplayAwake
         if settings.selectedPorts != old.selectedPorts { engine.setSelection(settings.selectedPorts) }
         for panel in ports.values {
             panel.update(name: settings.name(of: panel.id), settings: settings[panel.id], time: time)
@@ -187,15 +271,29 @@ final class MonitorModel {
         time = DisplayTime(now: now, grid: gridPort.flatMap { ports[$0]?.live.clock })
     }
 
-    private func updateLists(_ now: Double) {
+    /// Returns whether anything changed.
+    private func updateLists(_ now: Double) -> Bool {
         let seen = ports.values.filter { $0.firstSeen != nil }
             .sorted { ($0.firstSeen ?? 0, $0.id.rawValue) < ($1.firstSeen ?? 0, $1.id.rawValue) }
         let newPanels = seen.filter(\.hasPanel)
         // Panels are not `Equatable`, so setting the same ones would notify the observers.
-        if !newPanels.elementsEqual(panels, by: ===) { panels = newPanels }
+        let hasNewPanels = !newPanels.elementsEqual(panels, by: ===)
+        if hasNewPanels { panels = newPanels }
+        let old = (clockPorts, activePorts, portStatus)
         clockPorts = seen.filter { $0.live.seenKinds[.clock] != nil }.map(\.id)
         activePorts = Set(
             seen.filter { isRunning && ActivityLamp.isLit(lastActivity: $0.lastActivity, now: now) }.map(\.id)
         )
+        portStatus = ports.compactMapValues { panel in
+            panel.linkFailed || panel.lost > 0 ? PortStatus(linkFailed: panel.linkFailed, lost: panel.lost) : nil
+        }
+        return hasNewPanels || old != (clockPorts, activePorts, portStatus)
+    }
+
+    private func updateFollow(_ now: Double) {
+        guard isRunning, settings.followActivity else { return }
+        let candidates = shownPanels.map { FollowActivity.Candidate(id: $0.id, lastActivity: $0.shownActivity) }
+        guard let port = follow.target(among: candidates, now: now) else { return }
+        scrollRequest = ScrollRequest(port: port, number: (scrollRequest?.number ?? 0) + 1)
     }
 }
