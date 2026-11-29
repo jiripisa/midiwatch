@@ -317,4 +317,33 @@ struct HistoryTests {
         let p = h.entries(matching: [.notes], limit: 5, before: nil)
         #expect(p.map(\.id) == [notes[6], notes[5]])
     }
+
+    private func storedContentSum(_ h: History) -> Int {
+        h.entries(matching: all, limit: Int.max, before: nil).reduce(0) {
+            if case .sysEx(let bytes) = $1.raw { $0 + bytes.count } else { $0 }
+        }
+    }
+
+    @Test("the sysex content queue stays bounded while the byte cap is never reached")
+    func contentQueueBounded() {
+        var h = History(maxMessages: 10, maxSysExBytes: 1 << 20)
+        for i in 0..<5_000 {
+            h.append(.sysEx([1, 2, 3]), at: Double(i))
+            if i % 3 == 0 { h.append(note(1), at: Double(i)) }
+        }
+        #expect(h.contentQueueCount <= 2 * 10 + 1024 + 1)
+        #expect(h.sysExContentBytes == storedContentSum(h))
+    }
+
+    @Test("the sysex content queue stays bounded and the byte count exact after the byte cap was hit")
+    func contentQueueBoundedAfterByteCap() {
+        var h = History(maxMessages: 10, maxSysExBytes: 20)
+        for i in 0..<5_000 {
+            h.append(.sysEx([UInt8](repeating: 7, count: 1 + i % 7)), at: Double(i))
+            if i % 4 == 0 { h.append(h.appendGap(at: 0) >= 0 ? note(2) : note(3), at: 0) }
+        }
+        #expect(h.contentQueueCount <= 2 * 10 + 1024 + 1)
+        #expect(h.sysExContentBytes == storedContentSum(h))
+        #expect(h.sysExContentBytes <= 20)
+    }
 }

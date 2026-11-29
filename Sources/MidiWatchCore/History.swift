@@ -42,6 +42,11 @@ public struct History: Sendable {
 
     public var count: Int { slots.count }
 
+    /// Length of the SysEx content queue's storage; for tests.
+    var contentQueueCount: Int { contentIDs.count }
+    /// The tracked sum of stored SysEx content bytes; for tests.
+    var sysExContentBytes: Int { sysExBytes }
+
     public var oldestTime: Double? {
         slots.isEmpty ? nil : slots[head].entry.time
     }
@@ -154,6 +159,7 @@ public struct History: Sendable {
             slots[head] = slot
             head = (head + 1) % capacity
             firstID += 1
+            trimContentQueue()
         }
         return id
     }
@@ -171,6 +177,15 @@ public struct History: Sendable {
                 id: old.id, time: old.time, raw: .sysEx([]), message: .sysEx([]),
                 rawIDs: old.rawIDs, isGap: false, sysExLength: old.sysExLength
             )
+        }
+        trimContentQueue()
+    }
+
+    /// Skips queue ids that have been evicted from the buffer and compacts the storage, so the
+    /// queue never holds more than the buffer plus a small slack. Amortised O(1).
+    private mutating func trimContentQueue() {
+        while contentHead < contentIDs.count, contentIDs[contentHead] < firstID {
+            contentHead += 1
         }
         if contentHead > 1024, contentHead * 2 > contentIDs.count {
             contentIDs.removeFirst(contentHead)
