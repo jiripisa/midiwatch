@@ -13,6 +13,7 @@ midiwatch/
 ├── Tests/MidiWatchCoreTests/   # Swift Testing
 ├── Resources/               # Info.plist, entitlements, AppIcon.png (1024 px)
 ├── scripts/make_appcast.py  # Sparkle feed, called by build.sh dist
+├── scripts/virtual-sources.swift  # virtual MIDI sources to try the app with
 ├── docs/                    # GitHub Pages website + manual
 ├── build.sh                 # debug | release | dist | clean
 └── run.sh                   # debug (logs in terminal) | release (open .app)
@@ -94,3 +95,12 @@ hardened runtime and notarization. Add entitlements to
   and `CFBundleVersion`), semantic versioning, starting at 0.1.0.
 - Releases follow the project skill `.claude/skills/release/SKILL.md`.
 - Pushes to GitHub happen only after explicit confirmation.
+
+## 5. Measuring and checking without devices
+
+| What | How |
+|---|---|
+| Four virtual devices, dense notes, or the load of the load test | `swift scripts/virtual-sources.swift [scenario \| dense \| load] [seconds]` |
+| The scenario's clock and messages, with the app's engine | `MIDIWATCH_SOURCES=1 swift test --filter VirtualSourcesTests` |
+| Frame times, main thread, received and lost messages | `MIDIWATCH_FRAME_LOG=<directory>`, written when the app quits (`FrameLog.swift`) |
+| Another settings directory, so that the user's settings stay untouched | `MIDIWATCH_SETTINGS_DIR=<directory>` |

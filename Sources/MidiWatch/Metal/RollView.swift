@@ -122,7 +122,7 @@ final class RollNSView: NSView {
         switch renderer {
         case .success(let renderer):
             hostLayer(renderer.device)
-            presenter = FramePresenter(renderer, nextTarget: nextTarget ?? LayerTargets(layer: metalLayer).next)
+            presenter = FramePresenter(renderer, nextTarget: nextTarget ?? LayerTargets(layer: metalLayer, onDrawable: FrameLog.shared?.roll()).next)
             pacer.onWake = { [weak self] in self?.updateLink() }
         case .failure(let error):
             showMessage(error as? RollRenderer.Failure == .noDevice ? Self.noDeviceMessage : Self.pipelineMessage)
@@ -299,14 +299,18 @@ final class RollNSView: NSView {
 private final class LayerTargets: @unchecked Sendable {
 
     private let layer: CAMetalLayer
+    /// For the frame log; nil without one.
+    private let onDrawable: (@Sendable (any MTLDrawable) -> Void)?
 
-    init(layer: CAMetalLayer) {
+    init(layer: CAMetalLayer, onDrawable: (@Sendable (any MTLDrawable) -> Void)?) {
         self.layer = layer
+        self.onDrawable = onDrawable
     }
 
     func next() -> FrameTarget? {
         layer.nextDrawable().map { drawable in
-            FrameTarget(texture: drawable.texture) { $0.present(drawable) }
+            onDrawable?(drawable)
+            return FrameTarget(texture: drawable.texture) { $0.present(drawable) }
         }
     }
 }

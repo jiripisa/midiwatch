@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.saveSettings()
+        FrameLog.shared?.write(model)
         return .terminateNow
     }
 }
