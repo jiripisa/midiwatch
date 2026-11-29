@@ -154,4 +154,55 @@ struct NoteTrackerTests {
         #expect(examined < 50_000 / 10)
         #expect(t.spans(in: 100...104) == hits)
     }
+
+    @Test("pruning across many chunks agrees with a brute-force filter, including later appends")
+    func pruneAcrossChunks() {
+        struct Ref { let note: UInt8; let channel: ChannelKey; let start: Double; let end: Double }
+        var t = NoteTracker()
+        var ref: [Ref] = []
+        var seed: UInt64 = 12345
+        func random() -> Double {   // deterministic, 0..<1
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Double(seed >> 11) / Double(1 << 53)
+        }
+        func add(_ range: Range<Int>) {
+            for i in range {
+                let s = Double(i) * 0.01
+                let c = i % 2 == 0 ? ch0 : ch1
+                let n = UInt8(i % 128)
+                // Mostly short; some long ones, so ends are out of order and early chunks reach far.
+                let d = i % 97 == 0 ? 5 + random() * 10 : 0.005 + random() * 0.5
+                t.noteOn(c, n, velocity: 0.5, at: s)
+                t.noteOff(c, n, at: s + d)
+                ref.append(Ref(note: n, channel: c, start: s, end: s + d))
+            }
+        }
+        func check(_ label: String) {
+            for _ in 0..<300 {
+                let lo = random() * 45 - 2
+                let hi = lo + random() * (random() < 0.5 ? 0.5 : 20)
+                for channel in [nil, ch1] as [ChannelKey?] {
+                    let expected = ref
+                        .filter { $0.end >= lo && $0.start <= hi && (channel == nil || $0.channel == channel) }
+                        .sorted { ($0.start, $0.channel, $0.note) < ($1.start, $1.channel, $1.note) }
+                    let got = t.spans(in: lo...hi, channel: channel)
+                    #expect(got.map(\.start) == expected.map(\.start), "\(label) window \(lo)...\(hi)")
+                    #expect(got.map(\.end) == expected.map { Optional($0.end) }, "\(label) window \(lo)...\(hi)")
+                }
+            }
+        }
+
+        add(0..<2_000)                      // about 4 chunks, 20 s
+        check("before prune")
+        t.prune(before: 8.0)                // drops whole early chunks, rebuilds one, keeps later ones
+        ref.removeAll { $0.end < 8.0 }
+        check("after prune")
+        add(2_000..<2_700)                  // appends after a prune that left a partial last chunk
+        check("after append")
+        t.prune(before: 19.0)
+        ref.removeAll { $0.end < 19.0 }
+        check("after second prune")
+        add(2_700..<3_000)
+        check("after second append")
+    }
 }
