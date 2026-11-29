@@ -63,7 +63,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MidiWatchTests",
-            dependencies: ["MidiWatch", "MidiWatchCore"],
+            dependencies: ["MidiWatch", "MidiWatchCore", "MidiWatchLayout"],
             path: "Tests/MidiWatchTests"
         ),
     ]

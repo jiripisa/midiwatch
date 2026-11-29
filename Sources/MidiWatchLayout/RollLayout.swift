@@ -35,10 +35,16 @@ public struct RollLayout: Equatable, Sendable {
         self.window = Self.clamped(window)
     }
 
-    /// The one clamp of a window to 2...32 seconds, shared with `BeatGrid`.
-    static func clamped(_ window: Double) -> Double {
+    /// The one clamp of a window to 2...32 seconds, shared by all that depends on it.
+    public static func clamped(_ window: Double) -> Double {
         guard !window.isNaN else { return 2 }
         return min(max(window, 2), 32)
+    }
+
+    /// Where a time lies: its y when rising, its x left to right.
+    public func offset(of time: Double, now: Double) -> CGFloat {
+        let extent = orientation == .rising ? size.height : size.width
+        return extent - CGFloat(now - time) * extent / CGFloat(window)
     }
 
     /// Trails for the spans, white keys first and black keys after, each in input order, so black ones

@@ -19,10 +19,11 @@ public struct ClockTracker: Sendable {
     static let maxBeats = 36_000
     static let chunkSize = 512
 
-    /// One beat of the grid: the time of its first tick and whether it is the first beat of a bar.
+    /// One beat of the grid: the time of its first tick and its number in the bar, from 1.
     struct GridBeat: Sendable {
         let time: Double
-        let isBar: Bool
+        let number: Int
+        var isBar: Bool { number == 1 }
     }
 
     struct Chunk: Sendable {
@@ -97,7 +98,7 @@ public struct ClockTracker: Sendable {
             if playing && positionKnown { advancePosition() }
         }
         lastBeatTime = time
-        record(GridBeat(time: time, isBar: gridBeat == 0))
+        record(GridBeat(time: time, number: gridBeat + 1))
     }
 
     public mutating func start(at time: Double) {
@@ -157,14 +158,14 @@ public struct ClockTracker: Sendable {
     }
 
     /// Recorded beats with a time inside the closed range, oldest first.
-    public func beats(in r: ClosedRange<Double>) -> [(time: Double, isBar: Bool)] {
-        var result: [(time: Double, isBar: Bool)] = []
+    public func beats(in r: ClosedRange<Double>) -> [(time: Double, isBar: Bool, number: Int)] {
+        var result: [(time: Double, isBar: Bool, number: Int)] = []
         for (index, chunk) in chunks.enumerated() {
             let skip = index == 0 ? headSkip : 0
             guard let first = chunk.beats.last, first.time >= r.lowerBound,
                   let oldest = chunk.beats.dropFirst(skip).first, oldest.time <= r.upperBound else { continue }
             for beat in chunk.beats[skip...] where beat.time >= r.lowerBound && beat.time <= r.upperBound {
-                result.append((time: beat.time, isBar: beat.isBar))
+                result.append((time: beat.time, isBar: beat.isBar, number: beat.number))
             }
         }
         return result

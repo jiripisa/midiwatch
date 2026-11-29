@@ -67,6 +67,13 @@ public struct SoundingKey: Equatable, Sendable {
     public let velocity: Double
     /// 0...1: the velocity, or the key's poly pressure once there is any.
     public let brightness: Double
+
+    public init(note: UInt8, channel: ChannelKey, velocity: Double, brightness: Double) {
+        self.note = note
+        self.channel = channel
+        self.velocity = velocity
+        self.brightness = brightness
+    }
 }
 
 /// The small indicators of a channel; what it has not received is nil.

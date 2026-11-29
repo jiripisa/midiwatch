@@ -1,0 +1,153 @@
+import Metal
+import Synchronization
+
+/// Draws scenes with one instanced pipeline.
+///
+/// The target is sRGB: colours are linear and premultiplied up to the blending, and a hex colour of
+/// the theme reaches the screen as that value.
+final class RollRenderer {
+
+    enum Failure: Error {
+        case noDevice, noCommandQueue, noFunction
+    }
+
+    static let pixelFormat = MTLPixelFormat.bgra8Unorm_srgb
+
+    /// As the shader reads them.
+    private struct Uniforms {
+        let size: SIMD2<Float>
+        let scale: Float
+        let dim: Float
+        var part: Float = 0
+    }
+
+    /// What all renderers of a device share.
+    private struct Shared: Sendable {
+        let queue: any MTLCommandQueue
+        let pipeline: any MTLRenderPipelineState
+
+        init(_ device: any MTLDevice, source: String) throws {
+            guard let queue = device.makeCommandQueue() else { throw Failure.noCommandQueue }
+            let library = try device.makeLibrary(source: source, options: nil)
+            guard let vertex = library.makeFunction(name: Shaders.vertexFunction),
+                  let fragment = library.makeFunction(name: Shaders.fragmentFunction)
+            else { throw Failure.noFunction }
+            let descriptor = MTLRenderPipelineDescriptor()
+            descriptor.vertexFunction = vertex
+            descriptor.fragmentFunction = fragment
+            let attachment = descriptor.colorAttachments[0]!
+            attachment.pixelFormat = pixelFormat
+            attachment.isBlendingEnabled = true
+            attachment.sourceRGBBlendFactor = .one
+            attachment.sourceAlphaBlendFactor = .one
+            attachment.destinationRGBBlendFactor = .oneMinusSourceAlpha
+            attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
+            self.queue = queue
+            pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        }
+    }
+
+    private struct Key: Hashable {
+        let device: UInt64
+        let source: String
+    }
+
+    private static let shared = Mutex<[Key: Shared]>([:])
+
+    let commandQueue: any MTLCommandQueue
+    let pipeline: any MTLRenderPipelineState
+    private let device: any MTLDevice
+    private let buffers = BufferPool()
+
+    /// The first renderer of a device compiles the shader. Throws when it does not compile.
+    init(device: any MTLDevice, source: String = Shaders.source) throws {
+        let key = Key(device: device.registryID, source: source)
+        let shared = try Self.shared.withLock { cache in
+            if let known = cache[key] { return known }
+            let new = try Shared(device, source: source)
+            cache[key] = new
+            return new
+        }
+        self.device = device
+        commandQueue = shared.queue
+        pipeline = shared.pipeline
+    }
+
+    /// The instance buffers kept for later frames.
+    var bufferCount: Int { buffers.count }
+
+    /// Draws a frame over all of the texture, which must have `pixelFormat`.
+    func draw(_ scene: RollScene, into texture: any MTLTexture, commandBuffer: any MTLCommandBuffer) {
+        guard texture.pixelFormat == Self.pixelFormat else { return }
+        let pass = MTLRenderPassDescriptor()
+        let attachment = pass.colorAttachments[0]!
+        attachment.texture = texture
+        attachment.loadAction = .clear
+        attachment.storeAction = .store
+        let background = SIMD4<Double>(scene.background)
+        attachment.clearColor = MTLClearColor(red: background.x, green: background.y, blue: background.z, alpha: background.w)
+        guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        defer { encoder.endEncoding() }
+
+        let layers = scene.layers
+        let count = layers.reduce(0) { $0 + $1.count }
+        let stride = MemoryLayout<RectInstance>.stride
+        guard count > 0, scene.size.width > 0, scene.size.height > 0,
+              let buffer = buffers.take(length: count * stride, device) else { return }
+        let contents = buffer.metal.contents()
+        commandBuffer.addCompletedHandler { [buffers] _ in buffers.giveBack(buffer) }
+        var ranges: [(first: Int, count: Int)] = []
+        var offset = 0
+        for layer in layers {
+            ranges.append((offset / stride, layer.count))
+            layer.withUnsafeBytes { bytes in
+                guard let start = bytes.baseAddress else { return }
+                contents.advanced(by: offset).copyMemory(from: start, byteCount: bytes.count)
+                offset += bytes.count
+            }
+        }
+
+        var uniforms = Uniforms(
+            size: SIMD2(Float(scene.size.width), Float(scene.size.height)), scale: Float(scene.scale), dim: scene.dim
+        )
+        encoder.setRenderPipelineState(pipeline)
+        encoder.setVertexBuffer(buffer.metal, offset: 0, index: 0)
+        for pass in RollScene.passes where ranges[pass.layer].count > 0 {
+            uniforms.part = pass.part.rawValue
+            encoder.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 1)
+            encoder.drawPrimitives(
+                type: .triangleStrip, vertexStart: 0, vertexCount: 4,
+                instanceCount: ranges[pass.layer].count, baseInstance: ranges[pass.layer].first
+            )
+        }
+    }
+}
+
+/// `@unchecked`: the pool hands a buffer to one frame at a time, and only that frame touches it.
+private struct InstanceBuffer: @unchecked Sendable {
+    let metal: any MTLBuffer
+}
+
+/// The instance buffers that no frame in flight uses.
+private final class BufferPool: Sendable {
+
+    /// As many as frames are in flight.
+    private static let limit = 3
+    private static let minimumLength = 1 << 14
+
+    private let free = Mutex<[InstanceBuffer]>([])
+
+    var count: Int { free.withLock { $0.count } }
+
+    /// A buffer that is too small makes way for a larger one.
+    func take(length: Int, _ device: any MTLDevice) -> InstanceBuffer? {
+        if let buffer = free.withLock({ $0.popLast() }), buffer.metal.length >= length { return buffer }
+        var size = Self.minimumLength
+        while size < length { size *= 2 }
+        return device.makeBuffer(length: size, options: .storageModeShared).map(InstanceBuffer.init)
+    }
+
+    func giveBack(_ buffer: InstanceBuffer) {
+        free.withLock { if $0.count < Self.limit { $0.append(buffer) } }
+    }
+}

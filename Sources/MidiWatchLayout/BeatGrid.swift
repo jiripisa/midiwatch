@@ -5,10 +5,13 @@ public struct GridLine: Equatable, Sendable {
     public let time: Double
     /// 1 for a bar start (or every 4th second), 0.4 otherwise.
     public let strength: Double
+    /// The beat in its bar, from 1; nil for a line in seconds.
+    public let beat: Int?
 
-    public init(time: Double, strength: Double) {
+    public init(time: Double, strength: Double, beat: Int? = nil) {
         self.time = time
         self.strength = strength
+        self.beat = beat
     }
 }
 
@@ -24,7 +27,9 @@ public enum BeatGrid {
         let window = RollLayout.clamped(window)
         let from = now - window
         if let clock, clock.isRunning(now: now) {
-            return clock.beats(in: from...now).map { GridLine(time: $0.time, strength: $0.isBar ? strong : weak) }
+            return clock.beats(in: from...now).map {
+                GridLine(time: $0.time, strength: $0.isBar ? strong : weak, beat: $0.number)
+            }
         }
         let step = window > wideWindow ? 2.0 : 1.0
         var second = (from / step).rounded(.up) * step
