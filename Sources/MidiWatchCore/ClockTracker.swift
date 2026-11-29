@@ -44,10 +44,29 @@ public struct ClockTracker: Sendable {
     private var window: [Double] = []
     private var lastTick: Double?
 
-    // Grid and position. `phase` is the index of the next tick within its beat. `beatStarted` says
-    // whether the beat the position points at has had its first tick yet.
-    private var phase = 0
-    private var beatStarted = false
+    /// Where the ticks are within a beat: `phase` is the index of the next tick, `started` says
+    /// whether the current beat has had its first tick.
+    struct BeatPhase: Sendable {
+        var phase = 0
+        var started = false
+
+        /// Counts one tick; says whether it begins a beat and whether that beat follows another.
+        mutating func step() -> (begins: Bool, follows: Bool) {
+            var result = (begins: false, follows: false)
+            if phase == 0 {
+                result = (begins: true, follows: started)
+                started = true
+            }
+            phase = (phase + 1) % ClockTracker.ticksPerBeat
+            return result
+        }
+    }
+
+    // The song phase belongs to the position: it moves only while playing, so Continue resumes
+    // where Stop left it. The free phase runs on ticks while not playing so that the grid and the
+    // lamp keep beating; while playing the grid follows the song phase.
+    private var song = BeatPhase()
+    private var free = BeatPhase()
     private var positionKnown = false
     private var positionBar = 0
     private var positionBeat = 0
@@ -70,16 +89,15 @@ public struct ClockTracker: Sendable {
         if window.count > Self.bpmWindowTicks { window.removeFirst() }
         lastTick = time
 
-        if phase == 0 {
-            if beatStarted {
-                gridBeat = (gridBeat + 1) % Self.beatsPerBar
-                if transport == .playing && positionKnown { advancePosition() }
-            }
-            beatStarted = true
-            lastBeatTime = time
-            record(GridBeat(time: time, isBar: gridBeat == 0))
+        let playing = transport == .playing
+        let step = playing ? song.step() : free.step()
+        guard step.begins else { return }
+        if step.follows {
+            gridBeat = (gridBeat + 1) % Self.beatsPerBar
+            if playing && positionKnown { advancePosition() }
         }
-        phase = (phase + 1) % Self.ticksPerBeat
+        lastBeatTime = time
+        record(GridBeat(time: time, isBar: gridBeat == 0))
     }
 
     public mutating func start(at time: Double) {
@@ -88,8 +106,7 @@ public struct ClockTracker: Sendable {
         positionBar = 0
         positionBeat = 0
         gridBeat = 0
-        phase = 0
-        beatStarted = false
+        song = BeatPhase()
     }
 
     public mutating func continuePlay(at time: Double) {
@@ -99,6 +116,7 @@ public struct ClockTracker: Sendable {
     }
 
     public mutating func stop(at time: Double) {
+        if transport == .playing { free = song }
         transport = .stopped
     }
 
@@ -109,9 +127,9 @@ public struct ClockTracker: Sendable {
         positionKnown = true
         positionBar = beats / Self.beatsPerBar
         positionBeat = beats % Self.beatsPerBar
-        gridBeat = positionBeat
-        phase = (sixteenths % 4) * 6
-        beatStarted = phase != 0
+        let phase = (sixteenths % 4) * 6
+        song = BeatPhase(phase: phase, started: phase != 0)
+        if transport == .playing { gridBeat = positionBeat }
     }
 
     // MARK: Queries
