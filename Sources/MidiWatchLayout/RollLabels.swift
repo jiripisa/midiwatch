@@ -31,21 +31,30 @@ public struct RollFrames: Equatable, Sendable {
             roll = CGRect(x: keys.maxX, y: keys.minY, width: max(size.width - keys.maxX, 0), height: keys.height)
         } else {
             let notes = range.notes(along: size.width), room = Self.keyWidth(of: notes, along: size.width)
-            let front = max(size.height - Self.margin(keyWidth: room, isRollOpen: isRollOpen), 0)
-            keyboard = KeyboardLayout(range: notes, keyWidth: min(room, front / KeyboardLayout.keyLength), orientation: .rising)
+            // Without all the room it asked for, as when a frame is rounded, the margin gives way before the keys.
+            keyboard = KeyboardLayout(range: notes, keyWidth: min(room, size.height / KeyboardLayout.keyLength), orientation: .rising)
             let x = max((size.width - keyboard.size.width) / 2, 0)
-            keys = CGRect(origin: CGPoint(x: x, y: isRollOpen ? max(front - keyboard.size.height, 0) : 0), size: keyboard.size)
+            let y = size.height - Self.margin(keyWidth: room, isRollOpen: isRollOpen) - keyboard.size.height
+            keys = CGRect(origin: CGPoint(x: x, y: isRollOpen ? max(y, 0) : 0), size: keyboard.size)
             roll = isRollOpen ? CGRect(x: x, y: 0, width: keys.width, height: keys.minY) : nil
         }
     }
 
     public var orientation: RollOrientation { keyboard.orientation }
 
-    /// What a view of that width needs.
+    /// What a view of that width needs, in whole points.
     public static func height(width: CGFloat, orientation: RollOrientation, isRollOpen: Bool, range: RollRange) -> CGFloat {
         if isRollOpen, orientation == .leftToRight { return sidewaysHeight }
         let keyWidth = keyWidth(of: range.notes(along: width), along: width)
-        return (isRollOpen ? rollHeight : 0) + keyWidth * KeyboardLayout.keyLength + margin(keyWidth: keyWidth, isRollOpen: isRollOpen)
+        let height = (isRollOpen ? rollHeight : 0) + keyWidth * KeyboardLayout.keyLength + margin(keyWidth: keyWidth, isRollOpen: isRollOpen)
+        return (height - 1e-6).rounded(.up)
+    }
+
+    /// The size in whole points of a view with that much width: SwiftUI rounds what has none to pixels, and then
+    /// the keys would have another size than the height was made for.
+    public static func size(width: CGFloat, orientation: RollOrientation, isRollOpen: Bool, range: RollRange) -> CGSize {
+        let width = width.rounded(.down)
+        return CGSize(width: width, height: height(width: width, orientation: orientation, isRollOpen: isRollOpen, range: range))
     }
 
     private static func keyWidth(of notes: ClosedRange<UInt8>, along: CGFloat) -> CGFloat {

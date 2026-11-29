@@ -127,6 +127,9 @@ struct RollLayoutTests {
         #expect(abs(gap(0.1).gap - 1) < 1e-9 && abs(gap(0.1).first - 20) < 1e-9)
         #expect(abs(gap(0.5).gap - 5) < 1e-9 && abs(gap(0.5).first - 20) < 1e-9)
         #expect(abs(gap(0, channel: ch1).gap - 1) < 1e-9)
+        // What has no length at all is 2 points long, like any short note; it does not give way to itself.
+        let none = layout.trails(spans: [NoteSpan(note: 60, channel: ch0, velocity: 1, start: 4, end: 4)], now: 10)[0].rect
+        #expect(abs((orientation == .rising ? none.height : none.width) - 2) < 1e-9)
         // What is very short keeps half of its length.
         #expect(gap(0, length: 0.1).first >= 0.5)
     }

@@ -34,7 +34,7 @@ struct RollSection: View {
     }
 }
 
-/// Gives the keyboard, with its roll, all of the width, and the height that follows from it.
+/// Gives the keyboard, with its roll, the width, and the height that follows from it.
 private struct RollHeight: Layout {
 
     let orientation: RollOrientation
@@ -43,7 +43,7 @@ private struct RollHeight: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 400, height: 0)).width
-        return CGSize(width: width, height: RollFrames.height(width: width, orientation: orientation, isRollOpen: isRollOpen, range: range))
+        return RollFrames.size(width: width, orientation: orientation, isRollOpen: isRollOpen, range: range)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

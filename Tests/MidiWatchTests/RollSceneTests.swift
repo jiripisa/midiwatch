@@ -52,7 +52,7 @@ struct RollSceneTests {
         // Whole seconds from 10 to 20: the line of a second is 1 point thick.
         #expect(scene.gridLines.map(\.rect) == (0...10).map { CGRect(x: 0, y: Double($0) * 10 - 0.5, width: 70, height: 1) })
         // A gap of a pixel beside a trail; a black key's has a rim of the background around it.
-        expect(scene.trails, [CGRect(x: 0, y: 50, width: 9, height: 50), CGRect(x: 6, y: 19, width: 6, height: 22), CGRect(x: 6, y: 20, width: 5, height: 20)])
+        expect(scene.trails, [CGRect(x: 0, y: 50, width: 9, height: 50), CGRect(x: 6, y: 19, width: 6, height: 22), CGRect(x: 7, y: 20, width: 4, height: 20)])
         #expect(scene.trails[1].color == scene.background)
         // In pixels of 1 point; but the gaps are 8 % of a key.
         expect(scene.whiteKeys, (0..<7).map { CGRect(x: Double($0) * 10, y: 100, width: 9.2, height: 64) })
@@ -138,11 +138,10 @@ struct RollSceneTests {
         }
     }
 
-    @Test("between trails of neighbouring lanes that are at least 4 points thick there is a gap", arguments: [1.0, 2.0])
+    @Test("between trails of neighbouring white keys there is a gap of a pixel to a point", arguments: [1.0, 2.0])
     func laneGaps(scale: Double) {
         everyRoom { inputs, size in
             let keyboard = inputs.frames(size: size).keyboard, isRising = inputs.orientation == .rising
-            guard keyboard.keyWidth >= 4 else { return }
             let whites = keyboard.noteRange.filter { !keyboard.isBlack($0) }
             let scene = RollScene(inputs, spans: whites.map { span($0, 15, 18) }, size: size, scale: scale)
             let lanes = scene.trails.map { isRising ? ($0.rect.minX, $0.rect.maxX) : ($0.rect.minY, $0.rect.maxY) }.sorted { $0.0 < $1.0 }
@@ -153,6 +152,41 @@ struct RollSceneTests {
                 #expect(abs(lane.0 * scale - (lane.0 * scale).rounded()) < 0.01 && abs(lane.1 * scale - (lane.1 * scale).rounded()) < 0.01)
             }
         }
+    }
+
+    @Test("around the trail of a black key there is at least a pixel of the background on both sides, within its lane", arguments: [1.0, 2.0])
+    func blackLaneGaps(scale: Double) throws {
+        everyRoom { inputs, size in
+            let frames = inputs.frames(size: size), keyboard = frames.keyboard, isRising = inputs.orientation == .rising
+            for note in keyboard.noteRange where keyboard.isBlack(note) {
+                let scene = RollScene(inputs, spans: (note - 1...note + 1).map { span($0, 15, 18) }, size: size, scale: scale)
+                guard scene.trails.count == 4 else { Issue.record("\(scene.trails.count) shapes"); return }
+                func ends(_ rect: CGRect) -> (Double, Double) { isRising ? (rect.minX, rect.maxX) : (rect.minY, rect.maxY) }
+                let lane = ends(keyboard.rect(for: note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY))
+                let rim = ends(scene.trails[2].rect), shape = ends(scene.trails[3].rect)
+                let pixels = ((rim.1 - rim.0) * scale).rounded()
+                #expect(scene.trails[2].color == scene.background)
+                #expect(rim.0 > lane.0 - 0.51 / scale && rim.1 < lane.1 + 0.51 / scale)
+                #expect(shape.1 - shape.0 >= 1.49, "the fill of \(lane)")
+                // As wide as the pixels allow.
+                guard pixels - 2 >= 1.5 * scale else {
+                    #expect(abs((shape.0 - rim.0) - (rim.1 - shape.1)) < 0.01 && shape.0 - rim.0 > 0)
+                    continue
+                }
+                #expect(shape.0 - rim.0 >= 1 / scale - 0.001 && rim.1 - shape.1 >= 1 / scale - 0.001, "\(rim) \(shape)")
+                for edge in [shape.0, shape.1, rim.0, rim.1] { #expect(abs(edge * scale - (edge * scale).rounded()) < 0.01) }
+            }
+        }
+    }
+
+    @Test("the rim of a black key's trail is the background also in a dim section", arguments: [0.3, 1, 0])
+    func dimRim(dim: Double) throws {
+        let scene = scene([span(61, 15, 18)]) { $0.dim = dim }
+        let rim = try #require(scene.trails.first).color
+        // As the shader dims it.
+        let shown = SIMD4(rim.x * scene.dim, rim.y * scene.dim, rim.z * scene.dim, rim.w)
+        if dim > 0 { #expect(isClose(shown, scene.background)) }
+        #expect(rim.x.isFinite && rim.w == 1)
     }
 
     @Test("a sounding key is its colour mixed with the channel's by the brightness, white ones at least by 0.45, black ones by 0.2")
@@ -345,13 +379,13 @@ struct RollSceneTests {
         #expect(Set(corners(sideways.whiteKeys)) == [10] && corners(sideways.litWhiteKeys) == [8, 2])
     }
 
-    @Test("a name is below the trails or on its key, where a lit key and a black one cover it")
+    @Test("a name is below the trails or on its key, also when that is lit")
     func nameLayers() throws {
         let order = RollScene.passes.map { [$0.layer, Int($0.part.rawValue)] }
         func place(_ layer: Int, _ part: RollScene.Pass.Part = .shape) throws -> Int { try #require(order.firstIndex(of: [layer, Int(part.rawValue)])) }
-        // As in `layers`: glow 1, names 2, trails 3, white keys 4, names on them 5, lit 6, black 7.
+        // As in `layers`: glow 1, names 2, trails 3, white keys 4, names on keys 5, lit white keys 6, black keys 7.
         #expect(try place(1, .glow) < place(2, .name) && place(2, .name) < place(3))
-        #expect(try place(4) < place(5, .name) && place(5, .name) < place(6) && place(6) < place(7))
+        #expect(try place(4) < place(6) && place(6) < place(5, .name) && place(5, .name) < place(7))
         let wide = RollScene(
             inputs { $0.range = .automatic(PlayedOctaves(60...60)) }, spans: [], size: CGSize(width: 426, height: 325), scale: 2
         )

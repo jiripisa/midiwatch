@@ -115,7 +115,7 @@ CoreMIDI receive block -> lock-free ring per port -> processing off the main thr
 - **B. SwiftUI + Metal (picked by the user):** many rolls smooth, natural glow, exact lengths and cheap zoom/view changes; more code up front, shaders, harder debugging.
 - **C. SwiftUI + AppKit/Core Animation:** simpler start, system-driven animation; thousands of layers under load, expensive glow, awkward zoom and clock grid.
 
-Why B: many ports at once, precise gates, velocity glow, two views and a clock grid. Performance comparisons are reasoned, not measured.
+Why B: many ports at once, precise gates, velocity glow (glow later reduced on the user's request), two views and a clock grid. Performance comparisons are reasoned, not measured.
 
 ## 9. Visual design
 

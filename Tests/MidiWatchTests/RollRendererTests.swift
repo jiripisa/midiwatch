@@ -195,14 +195,40 @@ struct RollRendererTests {
     /// The pixels of the name on the C key.
     private func name(_ image: Offscreen.Image) -> [Pixel] { (297..<309).flatMap { y in (17..<30).map { image[$0, y] } } }
 
-    @Test("the name of an octave is on its key, dark on ivory; a sounding key covers it")
+    @Test("the name of an octave is on its key, dark on ivory, and stays there when the key sounds")
     func keyName() {
         let unlit = image()
         #expect(name(unlit).contains { $0.sum < 400 })
         let lit = name(image { $0.keys = [sounding(60)] })
-        #expect(lit.allSatisfy { $0.isClose(to: Pixel(Theme.channels[0])) })
+        #expect(lit.contains { $0.sum < 300 } && lit.contains { $0.isClose(to: Pixel(Theme.channels[0])) })
+        // The same pixels are those of the name.
+        for (before, after) in zip(name(unlit), lit) where before.sum < 400 { #expect(after.sum < 400) }
         // Nothing of it beside the key, nor on the next one.
         #expect((200..<310).allSatisfy { y in (36..<45).allSatisfy { x in y < 272 || unlit[x, y].isClose(to: Pixel(Theme.whiteKey)) } })
+    }
+
+    /// Of WCAG.
+    private func contrast(_ a: Pixel, _ b: Pixel) -> Double {
+        func luminance(_ pixel: Pixel) -> Double {
+            let linear = [pixel.red, pixel.green, pixel.blue].map { value -> Double in
+                let part = Double(value) / 255
+                return part <= 0.04045 ? part / 12.92 : pow((part + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        let (dark, light) = (min(luminance(a), luminance(b)), max(luminance(a), luminance(b)))
+        return (light + 0.05) / (dark + 0.05)
+    }
+
+    @Test("a name is readable on a lit key in every colour and at every velocity", arguments: 0..<16)
+    func litName(channel: Int) {
+        let key = ChannelKey(group: 0, channel: UInt8(channel))
+        for brightness in [0, 0.2, 0.5, 0.8, 1] {
+            let image = image(scale: 2) { $0.keys = [sounding(60, key, brightness)] }
+            let face = image[c * 2, 280 * 2]
+            let darkest = (594..<618).flatMap { y in (34..<60).map { image[$0, y] } }.min { $0.sum < $1.sum }!
+            #expect(contrast(face, darkest) >= 4.5, "\(face) \(darkest)")
+        }
     }
 
     @Test("a name in the roll is muted, and a trail draws over it", arguments: RollOrientation.allCases)
@@ -364,6 +390,47 @@ struct RollRendererTests {
         let full = Pixel(Theme.channels[0]).sum
         #expect(across.contains { $0 < full / 2 } && across.first! > full - 20 && across.last! > full - 20, "\(across)")
         #expect(along.contains { $0 < full / 2 } && along.first! > full - 20 && along.last! > full - 20, "\(along)")
+    }
+
+    /// All with the notes at both its sides, on one channel, over all of the roll.
+    @Test("between the trail of a black key and those of its neighbours there is a line on both sides", arguments: [1.0, 2.0], RollOrientation.allCases)
+    func blackLines(scale: CGFloat, orientation: RollOrientation) {
+        for range in [RollRange.automatic(PlayedOctaves(60...60)), .fixed(KeyboardLayout.full88), .fixed(KeyboardLayout.full128)] {
+            for width in [426.0, 876] {
+                let height = RollFrames.height(width: width, orientation: orientation, isRollOpen: true, range: range).rounded(.up)
+                let size = CGSize(width: width, height: height)
+                let inputs = inputs { $0.range = range; $0.orientation = orientation; $0.window = 8 }
+                let frames = inputs.frames(size: size), roll = frames.roll!, isRising = orientation == .rising
+                let image = offscreen.image(RollScene(inputs, spans: (59...73).map { span($0, 12, 19) }, size: size, scale: scale))
+                for note in 60...72 as ClosedRange<UInt8> where KeyboardLayout.isBlack(note) {
+                    let lane = frames.keyboard.rect(for: note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY)
+                    let thickness = isRising ? lane.width : lane.height, middle = Int((isRising ? lane.midX : lane.midY) * scale)
+                    // Where there is no room for whole pixels, see the picture.
+                    guard (thickness * scale).rounded(.down) - 2 >= 1.5 * scale else { continue }
+                    let along = Int((isRising ? roll.midY : roll.midX) * scale)
+                    for side in [-1, 1] {
+                        let line = (0...Int(thickness * scale / 2) + 2).contains { step in
+                            let pixel = isRising ? image[middle + side * step, along] : image[along, middle + side * step]
+                            return pixel.isClose(to: Pixel(Theme.background), within: 1)
+                        }
+                        #expect(line, "\(note) at \(thickness), side \(side)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// An octave of semitones that overlap, on one channel.
+    @Test("semitone pictures", .enabled(if: Pictures.directory != nil), arguments: [1.0, 2.0], RollOrientation.allCases)
+    func semitonePictures(scale: CGFloat, orientation: RollOrientation) throws {
+        for (name, range) in [("auto", RollRange.automatic(PlayedOctaves(60...60))), ("88", .fixed(KeyboardLayout.full88)), ("128", .fixed(KeyboardLayout.full128))] {
+            let height = RollFrames.height(width: 426, orientation: orientation, isRollOpen: true, range: range).rounded(.up)
+            let inputs = inputs { $0.range = range; $0.orientation = orientation; $0.window = 8 }
+            let spans = (60...72).map { NoteSpan(note: $0, channel: channel1, velocity: 0.9, start: 13 + Double($0 - 60) * 0.1, end: 18 + Double($0 % 3) * 0.4) }
+            try FileManager.default.createDirectory(at: Pictures.directory!, withIntermediateDirectories: true)
+            offscreen.image(RollScene(inputs, spans: spans, size: CGSize(width: 426, height: height), scale: scale))
+                .writePNG(Pictures.directory!.appending(path: "semitones-\(orientation)-\(name)-\(Int(scale))x.png"))
+        }
     }
 
     @Test("soft and loud notes are told apart in every colour", arguments: 0..<16)

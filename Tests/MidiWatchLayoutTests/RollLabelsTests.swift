@@ -26,10 +26,10 @@ struct RollLabelsTests {
     func risingFrames() {
         let frames = frames(.fixed(KeyboardLayout.full88), width: 520)
         let length = 10 * 150 / 23.5 as CGFloat
-        #expect(isClose(frames.size.height, 220 + length + RollFrames.glowMargin))
+        #expect(frames.size.height == (220 + length + RollFrames.glowMargin).rounded(.up))
         #expect(isClose(frames.keys.minX, 0) && isClose(frames.keys.width, 520))
-        #expect(isClose(frames.keys.minY, 220) && isClose(frames.keys.height, length))
-        #expect(frames.roll.map { isClose($0.height, 220) && $0.minY == 0 && $0.minX == frames.keys.minX && $0.width == frames.keys.width } == true)
+        #expect(frames.keys.minY >= 220 && frames.keys.minY < 221 && isClose(frames.keys.height, length))
+        #expect(frames.roll.map { $0.height == frames.keys.minY && $0.minY == 0 && $0.minX == frames.keys.minX && $0.width == frames.keys.width } == true)
         #expect(frames.keyboard.keyWidth == 10)
     }
 
@@ -80,17 +80,35 @@ struct RollLabelsTests {
         #expect(self.frames(.fixed(notes), width: 2000, isRollOpen: false).keys.minX == frames.keys.minX)
     }
 
+    @Test("the keyboard is as wide as its section at every width, also when the view is rounded", arguments: ranges)
+    func roundedViews(range: RollRange) {
+        for width in stride(from: 300, through: 1250, by: 0.25) {
+            for isRollOpen in [true, false] {
+                // Whole points, so that nothing is rounded again.
+                let size = RollFrames.size(width: width, orientation: .rising, isRollOpen: isRollOpen, range: range)
+                #expect(size.width == width.rounded(.down) && size.height == size.height.rounded())
+                // Should it be rounded all the same, the keys do not shrink.
+                for dy in [0, -0.5, -1, 1] as [CGFloat] {
+                    let frames = RollFrames(size: CGSize(width: size.width, height: size.height + dy), orientation: .rising, isRollOpen: isRollOpen, range: range)
+                    let full = min(size.width, CGFloat(KeyboardLayout.whiteKeys(in: frames.keyboard.noteRange)) * Self.widest)
+                    #expect(isClose(frames.keys.width, full), "\(frames.keys.width) of \(full)")
+                    #expect(frames.size.height - frames.keys.maxY >= 7 - 1e-6, "the margin gives way, some of it stays")
+                }
+            }
+        }
+    }
+
     @Test("the height depends on the range and the width only, and follows the keys")
     func heights() {
         func height(_ range: RollRange, _ width: CGFloat, _ orientation: RollOrientation, _ isOpen: Bool) -> CGFloat {
             RollFrames.height(width: width, orientation: orientation, isRollOpen: isOpen, range: range)
         }
-        #expect(isClose(height(.fixed(KeyboardLayout.full88), 520, .rising, true), 220 + 1500 / 23.5 + 8))
+        #expect(height(.fixed(KeyboardLayout.full88), 520, .rising, true) == (220 + 1500 / 23.5 + 8).rounded(.up))
         #expect(isClose(height(.fixed(KeyboardLayout.full88), 5000, .rising, true), 220 + 110 + 8))
         #expect(height(.fixed(KeyboardLayout.full88), 520, .leftToRight, true) == 260)
         // With names on the keys, and with a row for them below.
-        #expect(isClose(height(.automatic(PlayedOctaves(60...60)), 426, .rising, false), 426.0 / 28 * 150 / 23.5 + 8))
-        #expect(isClose(height(.fixed(KeyboardLayout.full88), 520, .leftToRight, false), 1500 / 23.5 + 14))
+        #expect(isClose(height(.automatic(PlayedOctaves(60...60)), 426, .rising, false), 106))
+        #expect(height(.fixed(KeyboardLayout.full88), 520, .leftToRight, false) == (1500 / 23.5 + 14).rounded(.up))
         #expect(isClose(height(.fixed(48...71), 0, .rising, true), 228))
         // As asked while SwiftUI looks for the limits.
         #expect(isClose(height(.automatic(PlayedOctaves(60...60)), .infinity, .rising, true), 338))

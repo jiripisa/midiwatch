@@ -106,7 +106,7 @@ struct RollScene: Equatable, Sendable {
     var names: [RectInstance] = []
     var trails: [RectInstance] = []
     var whiteKeys: [RectInstance] = []
-    /// Of octaves, on their keys; a lit key covers its name.
+    /// Of octaves, on their keys, also on lit ones.
     var keyNames: [RectInstance] = []
     /// Below the black keys, which cover a part of them.
     var litWhiteKeys: [RectInstance] = []
@@ -130,7 +130,7 @@ struct RollScene: Equatable, Sendable {
     /// In drawing order. The glow lies below all but the grid, so that it changes none of the colours.
     static let passes = [
         Pass(layer: 0, part: .shape), Pass(layer: 1, part: .glow), Pass(layer: 2, part: .name), Pass(layer: 3, part: .shape),
-        Pass(layer: 4, part: .shape), Pass(layer: 5, part: .name), Pass(layer: 6, part: .shape),
+        Pass(layer: 4, part: .shape), Pass(layer: 6, part: .shape), Pass(layer: 5, part: .name),
         Pass(layer: 7, part: .shape), Pass(layer: 8, part: .shape),
     ]
 
@@ -149,11 +149,12 @@ extension RollScene {
     private static let trailRadius: CGFloat = 2
     /// How much a lit white key has of its channel's colour at least: ivory is bright and pale.
     private static let whiteKeyMix = 0.45
-    /// Between trails of neighbouring lanes: a share of their thickness, at most a point and at least a pixel.
-    /// Thinner lanes have no pixel to spare.
+    /// Between trails of neighbouring lanes: a share of their thickness, at most a point and at least a pixel;
+    /// that of a black key has a pixel at least on both sides. But this much of a trail's thickness stays, so
+    /// the gaps beside the thinnest ones are less than a pixel.
     private static let trailGap: CGFloat = 0.12
     private static let maximumTrailGap: CGFloat = 1
-    private static let minimumLaneWithGap: CGFloat = 4
+    private static let minimumTrailThickness: CGFloat = 1.5
     /// Of a trail that still sounds.
     private static let trailGlowRadius: CGFloat = 3
     private static let trailGlowStrength = 0.25
@@ -198,7 +199,8 @@ extension RollScene {
         }
         for trail in layout.trails(spans: spans, now: now) {
             let lane = trail.rect.offsetBy(dx: frame.minX, dy: frame.minY)
-            let (rect, area) = crisp(lane, layout.orientation)
+            let isBlack = keyboard.isBlack(trail.note)
+            let (rect, area) = crisp(lane, layout.orientation, minimumGap: isBlack ? 2 : 1)
             let isRising = layout.orientation == .rising, thickness = isRising ? lane.width : lane.height
             let radius = min(Self.trailRadius, thickness / 4)
             var color = Theme.channel(trail.channel).linear * Float(trail.brightness)
@@ -213,17 +215,17 @@ extension RollScene {
                 ), !around.isEmpty { self.glow.append(glow) }
             }
             // A black key's lane lies over those of its neighbours.
-            if keyboard.isBlack(trail.note) {
+            if isBlack {
                 let around = area.insetBy(dx: isRising ? 0 : -1 / scale, dy: isRising ? -1 / scale : 0).intersection(frame)
-                if let rim = RectInstance(drawable: around, radius: radius, color: background) { trails.append(rim) }
+                if let rim = RectInstance(drawable: around, radius: radius, color: undimmedBackground) { trails.append(rim) }
             }
             trails.append(shape)
         }
     }
 
     /// The shape of a trail in its part of a lane, without the gap beside it, with its edges on whole pixels so that all
-    /// gaps look the same; and all of that part. Thin ones stay as they are.
-    private func crisp(_ lane: CGRect, _ orientation: RollOrientation) -> (rect: CGRect, area: CGRect) {
+    /// gaps look the same; and all of that part. `minimumGap` is in pixels, on both sides together.
+    private func crisp(_ lane: CGRect, _ orientation: RollOrientation, minimumGap: CGFloat) -> (rect: CGRect, area: CGRect) {
         let isRising = orientation == .rising
         let from = isRising ? lane.minX : lane.minY, thickness = isRising ? lane.width : lane.height
         func rect(_ from: CGFloat, _ to: CGFloat) -> CGRect {
@@ -231,14 +233,22 @@ extension RollScene {
                 ? CGRect(x: from, y: lane.minY, width: to - from, height: lane.height)
                 : CGRect(x: lane.minX, y: from, width: lane.width, height: to - from)
         }
-        guard thickness >= Self.minimumLaneWithGap else {
-            let margin = thickness * Self.trailGap / 2
+        let low = snap(from), high = snap(from + thickness)
+        guard high - low - minimumGap / scale >= Self.minimumTrailThickness - 1e-6 else {
+            let spare = min(minimumGap / scale, thickness - Self.minimumTrailThickness)
+            let margin = max(spare, thickness * Self.trailGap) / 2
             return (rect(from + margin, from + thickness - margin), lane)
         }
-        let low = snap(from), high = snap(from + thickness)
-        let pixels = max(1, (min(Self.maximumTrailGap, thickness * Self.trailGap) * scale).rounded(.down))
+        let pixels = max(minimumGap, (min(Self.maximumTrailGap, thickness * Self.trailGap) * scale).rounded(.down))
         let before = (pixels / 2).rounded(.down)
         return (rect(low + before / scale, high - (pixels - before) / scale), rect(low, high))
+    }
+
+    /// The shader dims all shapes, but not the background.
+    private var undimmedBackground: SIMD4<Float> {
+        var color = background / max(dim, 0.01)
+        color.w = 1
+        return color
     }
 
     private mutating func addKeys(_ inputs: RollInputs, _ keyboard: KeyboardLayout, in frame: CGRect) {

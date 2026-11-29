@@ -107,7 +107,7 @@ public struct RollLayout: Equatable, Sendable {
                 let index = visible[position]
                 examined += 1
                 let lane = channels.count > 1 ? (channels.firstIndex(of: spans[index].channel) ?? 0) : 0
-                let next = spans[index].end.flatMap { firstStart(from: $0, in: visible[position..<noteEnd], spans) }
+                let next = spans[index].end.flatMap { firstStart(from: $0, in: visible[(position + 1)..<noteEnd], spans) }
                 slots[index] = trail(for: spans[index], lane: lane, of: max(channels.count, 1), next: next, now: now)
             }
             clusterStart = clusterEnd

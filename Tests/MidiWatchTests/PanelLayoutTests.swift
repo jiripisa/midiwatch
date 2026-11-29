@@ -1,5 +1,6 @@
 import AppKit
 import MidiWatchCore
+import MidiWatchLayout
 import SwiftUI
 import Synchronization
 import Testing
@@ -107,5 +108,30 @@ struct PanelLayoutTests {
         #expect(try rollHeight(rig, width: 426) == before, "within the keys that are shown")
         try await rig.send(noteOn(24))
         #expect(try rollHeight(rig, width: 426) < before, "more and shorter keys")
+    }
+
+    @Test("In a window, a keyboard is as wide as its section, to a point, at every width", arguments: [true, false], KeyRange.allCases)
+    func fullWidth(isRollOpen: Bool, range: KeyRange) async throws {
+        let rig = Rig.running()
+        try await rig.send(noteOn(60), noteOff(60))
+        rig.model.settings[portA][.channel(channel(0))].rollOpen = isRollOpen
+        rig.model.settings[portA][.channel(channel(0))].range = range
+        let panel = try #require(rig.panel()), section = try #require(rig.section(.channel(channel(0))))
+        func roll(in view: NSView) -> RollNSView? { view as? RollNSView ?? view.subviews.lazy.compactMap(roll).first }
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1400, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        for width in [396, 426, 426.5, 433.25, 480.75, 598.5, 602.5, 603.25, 603.75, 724.5, 876.25] {
+            let hosting = NSHostingView(rootView: RollSection(panel: panel, section: section).frame(width: width).environment(rig.model))
+            window.contentView = hosting
+            window.layoutIfNeeded()
+            let view = try #require(roll(in: hosting))
+            let frames = view.inputs().frames(size: view.bounds.size)
+            #expect(view.bounds.width > width - 1 && view.bounds.width <= width)
+            let capped = frames.keyboard.keyWidth > KeyboardLayout.maximumKeyLength * 23.5 / 150 - 0.001
+            #expect(capped || abs(frames.keys.width - view.bounds.width) < 0.001, "\(frames.keys) in \(view.bounds) at \(width)")
+            #expect(frames.keys.maxY < view.bounds.height - 6)
+        }
+        window.contentView = nil
+        window.close()
     }
 }
