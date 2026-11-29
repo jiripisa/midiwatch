@@ -11,14 +11,17 @@ struct SectionView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionHeader(panel: panel, section: section)
-            if section.id == .all { ChannelLegend(panel: panel) }
+            if section.id == .all {
+                ChannelLegend(panel: panel)
+                    .opacity(panel.isOnline ? 1 : Theme.dimmedOpacity)
+            }
             if section.hasNotes { RollSection(panel: panel, section: section) }
             Group {
                 KnobsView(panel: panel, section: section)
                 IndicatorsView(panel: panel, section: section)
             }
             // The roll dims itself.
-            .opacity(model.isDimmed(section, of: panel) ? 0.45 : 1)
+            .opacity(model.isDimmed(section, of: panel) ? Theme.dimmedOpacity : 1)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(Formatting.section(section.id, showsGroup: panel.showsGroups)) of \(panel.name)")
@@ -66,6 +69,7 @@ private struct SectionHeader: View {
                 .accessibilityAddTraits(.isHeader)
             if section.settings.isMuted { MutedLabel().font(.callout) }
         }
+        .opacity(panel.isOnline ? 1 : Theme.dimmedOpacity)
         .fixedSize()
     }
 
@@ -138,12 +142,15 @@ struct SectionStrip: View {
             model.settings[panel.id][section.id].isHidden = false
         } label: {
             HStack(spacing: 8) {
-                SectionLamp(section: section)
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                if section.settings.isMuted { MutedLabel().font(.callout) }
+                Group {
+                    SectionLamp(section: section)
+                    Text(title)
+                        .font(.headline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if section.settings.isMuted { MutedLabel().font(.callout) }
+                }
+                .opacity(panel.isOnline ? 1 : Theme.dimmedOpacity)
                 Spacer(minLength: 0)
                 Image(systemName: "eye")
                     .foregroundStyle(.secondary)
@@ -152,13 +159,12 @@ struct SectionStrip: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 5)
             .sectionBox()
-            .opacity(panel.isOnline ? 1 : 0.5)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .help("Show the section")
         .accessibilityLabel("Show \(title) of \(panel.name)")
-        .accessibilityValue(section.settings.isMuted ? "Muted" : LampView.value(isLit: section.isActive))
+        .accessibilityValue(section.spokenStatus(of: panel))
     }
 
     private var title: String { Formatting.section(section.id, showsGroup: panel.showsGroups) }
@@ -167,7 +173,15 @@ struct SectionStrip: View {
 /// A view of its own, as it changes with each message.
 private struct SectionLamp: View {
     let section: SectionModel
-    var body: some View { LampView(isLit: section.isActive) }
+    var body: some View {
+        Color.clear.frame(width: 9, height: 9)
+            .overlay { Lamp(section: section) }
+    }
+
+    private struct Lamp: View {
+        let section: SectionModel
+        var body: some View { LampView(isLit: section.isActive) }
+    }
 }
 
 /// The colours of the channels in All.
@@ -191,6 +205,14 @@ private struct ChannelLegend: View {
             }
         }
         .padding(.horizontal, 10)
+    }
+}
+
+extension SectionModel {
+    /// What its strip shows, in words.
+    func spokenStatus(of panel: PanelModel) -> String {
+        if settings.isMuted { return panel.isOnline ? "Muted" : "Offline, Muted" }
+        return panel.isOnline ? LampView.value(isLit: isActive) : "Offline"
     }
 }
 

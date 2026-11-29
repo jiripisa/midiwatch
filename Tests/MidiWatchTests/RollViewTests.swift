@@ -1,6 +1,7 @@
 import AppKit
 import MidiWatchCore
 import Observation
+import SwiftUI
 import Synchronization
 import Testing
 @testable import MidiWatch
@@ -364,5 +365,111 @@ struct RollViewTests {
         source.isLive = true
         try await Task.sleep(for: .milliseconds(30))
         #expect(run(0.5) > 10, "live again")
+    }
+}
+
+@Suite("RollLabelLayers")
+@MainActor
+struct RollLabelLayersTests {
+
+    private func inputs(now: Double = 12) -> RollInputs {
+        var clock = ClockTracker()
+        clock.start(at: 0)
+        for tick in 0...(24 * 12) { clock.tick(at: Double(tick) / 24) }
+        var inputs = RollInputs()
+        inputs.isRollOpen = true
+        inputs.grid = clock
+        inputs.now = now
+        return inputs
+    }
+
+    private let size = CGSize(width: 400, height: 300)
+
+    private func shown(_ labels: RollLabelLayers) -> [CATextLayer] {
+        (labels.layer.sublayers ?? []).compactMap { $0 as? CATextLayer }.filter { !$0.isHidden }
+    }
+
+    @Test("the texts of a frame: octaves on the keys, beats in an open roll with a clock")
+    func set() {
+        var inputs = inputs()
+        let set = RollLabelSet(inputs, size: size)
+        #expect(set.octaves.map(\.text) == ["C3", "C4"] && set.beats.count >= 4)
+        inputs.grid = nil
+        #expect(RollLabelSet(inputs, size: size).beats.isEmpty)
+        inputs = self.inputs()
+        inputs.isRollOpen = false
+        #expect(RollLabelSet(inputs, size: size).beats.isEmpty)
+    }
+
+    @Test("each text has a layer at its place; a text that only moves is not set again")
+    func layers() {
+        let labels = RollLabelLayers()
+        let first = RollLabelSet(inputs(), size: size)
+        labels.show(first, dim: 1, size: size, scale: 2)
+        let layers = shown(labels)
+        #expect(layers.count == first.octaves.count + first.beats.count)
+        #expect(Set(layers.map(\.position)) == Set((first.octaves + first.beats).map(\.position)))
+        let strings = layers.map { $0.string as? String }
+        let moved = RollLabelSet(inputs(now: 12.1), size: size)
+        labels.show(moved, dim: 1, size: size, scale: 2)
+        #expect(moved != first && shown(labels) == layers && layers.map { $0.string as? String } == strings)
+        #expect(layers.allSatisfy { $0.contentsScale == 2 } && labels.layer.bounds.size == size)
+    }
+
+    @Test("in a SwiftUI window a text is where it was laid out from the top left")
+    func geometry() throws {
+        let inputs = inputs()
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 500, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(
+            rootView: VStack(spacing: 0) {
+                Color.clear.frame(height: 70)
+                RollView(inputs: { inputs }).frame(width: size.width, height: size.height)
+                Spacer(minLength: 0)
+            }.frame(width: 500, height: 500)
+        )
+        window.setContentSize(CGSize(width: 500, height: 500))
+        window.layoutIfNeeded()
+        func roll(in view: NSView) -> RollNSView? { view as? RollNSView ?? view.subviews.lazy.compactMap(roll).first }
+        let content = try #require(window.contentView), view = try #require(roll(in: content))
+        view.showLabels()
+        let layer = try #require(view.layer), set = RollLabelSet(inputs, size: view.bounds.size)
+        let text = try #require(shown(view.labels).first), label = try #require(set.octaves.first)
+        #expect(text.string as? String == label.text)
+        // By the view, and by the layers.
+        let inView = view.convertToLayer(CGPoint(x: label.position.x, y: view.bounds.height - label.position.y))
+        let inLayers = text.convert(CGPoint(x: text.bounds.midX, y: text.bounds.midY), to: layer)
+        #expect(abs(inView.x - inLayers.x) < 0.5 && abs(inView.y - inLayers.y) < 0.5)
+        window.contentViewController = nil
+        window.close()
+    }
+
+    @Test("what is no longer there is hidden, and dimmed texts are darker")
+    func hides() {
+        let labels = RollLabelLayers()
+        labels.show(RollLabelSet(inputs(), size: size), dim: 1, size: size, scale: 2)
+        let bright = shown(labels).map(\.opacity)
+        var closed = inputs()
+        closed.isRollOpen = false
+        labels.show(RollLabelSet(closed, size: size), dim: 0.3, size: size, scale: 2)
+        #expect(shown(labels).map { $0.string as? String } == ["C3", "C4"])
+        #expect(zip(shown(labels).map(\.opacity), bright).allSatisfy { $0 < $1 })
+    }
+
+    @Test("a roll that does not draw does not move its texts")
+    func noFrames() {
+        let view = RollNSView(inputs: { [self] in inputs() })
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        // Live, and scrolled out of sight.
+        let scroll = NSScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 100)), document = NSView(frame: CGRect(x: 0, y: 0, width: 400, height: 2000))
+        scroll.documentView = document
+        window.contentView?.addSubview(scroll)
+        view.frame = CGRect(origin: CGPoint(x: 0, y: 1000), size: size)
+        document.addSubview(view)
+        view.drawFrame()
+        #expect(view.drawnFrames == 0 && shown(view.labels).isEmpty)
+        view.showLabels()
+        #expect(!shown(view.labels).isEmpty)
     }
 }

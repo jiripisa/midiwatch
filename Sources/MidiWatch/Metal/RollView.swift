@@ -106,6 +106,7 @@ final class RollNSView: NSView {
 
     private let pacer: RollPacer
     private let metalLayer = CAMetalLayer()
+    let labels = RollLabelLayers()
     /// One drawable is on the screen.
     private let gate = FrameGate(limit: drawableCount - 1)
     private var presenter: FramePresenter?
@@ -157,6 +158,7 @@ final class RollNSView: NSView {
         // The layer is the view's own, so it is set first.
         layer = metalLayer
         wantsLayer = true
+        metalLayer.addSublayer(labels.layer)
     }
 
     private func showMessage(_ text: String) {
@@ -262,18 +264,28 @@ final class RollNSView: NSView {
     func drawFrame() {
         guard let presenter, bounds.width > 0, bounds.height > 0 else { return }
         // Scrolled out of sight. What is not live is drawn all the same, so that it comes to a pause.
-        if visibleRect.isEmpty, inputs().isLive { return }
+        // (The visible part of a view that does not clip can lie outside of it.)
+        if visibleRect.intersection(bounds).isEmpty, inputs().isLive { return }
         guard let scene = pacer.nextFrame(size: bounds.size, scale: metalLayer.contentsScale) else {
             return updateLink()
         }
         guard let slot = gate.begin() else { return }
         pacer.didDraw(scene)
+        showLabels()
         drawnFrames += 1
         presenter.present(scene) { [weak self] outcome in
             slot.end()
             guard outcome == .failed else { return }
             Task { @MainActor in self?.frameFailed() }
         }
+    }
+
+    /// Those of now. They move only when the scene does, with its grid lines.
+    func showLabels() {
+        let inputs = inputs()
+        labels.show(
+            RollLabelSet(inputs, size: bounds.size), dim: inputs.dim, size: bounds.size, scale: metalLayer.contentsScale
+        )
     }
 
     /// It is drawn again.

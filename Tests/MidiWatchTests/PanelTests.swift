@@ -133,6 +133,26 @@ struct PanelTests {
         #expect(try section(rig).scrollLimit == 0)
     }
 
+    @Test("Scrolled back while stopped, an unmute goes to the end: that is another time")
+    func scrollBackUnmuteStopped() async throws {
+        let rig = Rig.running()
+        rig.model.settings[portA][one].rollOpen = true
+        try await sendNote(rig, ago: 100)
+        rig.model.settings[portA][one].isMuted = true
+        try await Task.sleep(for: .milliseconds(50))
+        rig.model.stop()
+        let section = try section(rig)
+        section.scroll(to: 10)
+        rig.model.refresh()
+        #expect(section.scrollBack == 10)
+        rig.model.settings[portA][one].isMuted = false
+        #expect(section.scrollBack == 0)
+        // A mute while stopped shows the same.
+        section.scroll(to: 10)
+        rig.model.settings[portA][one].isMuted = true
+        #expect(section.scrollBack == 10)
+    }
+
     // MARK: Sections
 
     @Test("Groups are shown only when the port uses more than one")
@@ -176,6 +196,21 @@ struct PanelTests {
         #expect(panel.hasStatus && panel.lost > 0)
         rig.model.settings[portA].isMuted = true
         #expect(panel.spokenStatus == "Quiet, Muted, \(Formatting.lost(panel.lost))")
+    }
+
+    @Test("A strip of an offline port says so")
+    func spokenStrip() async throws {
+        let rig = Rig.running()
+        try await rig.send(cc(1, 1))
+        let panel = try #require(rig.panel()), section = try section(rig, all)
+        #expect(section.spokenStatus(of: panel) == "Receiving")
+        rig.model.stop()
+        #expect(section.spokenStatus(of: panel) == "Quiet")
+        rig.sources = []
+        rig.model.sourcesChanged()
+        #expect(section.spokenStatus(of: panel) == "Offline")
+        rig.model.settings[portA][all].isMuted = true
+        #expect(section.spokenStatus(of: panel) == "Offline, Muted")
     }
 
     @Test("Clock and transport are spoken")
@@ -265,37 +300,102 @@ struct PanelTests {
         #expect(panel.logVersion != muted)
     }
 
-    @Test("The log asks at once, then at most every 0.1 s, and ends with the newest")
+    @Test("The log keeps up by itself, asking at most every 0.1 s, and ends with the newest")
     func logQueries() async throws {
         let rig = Rig.running()
         try await rig.send(cc(1, 1))
         let log = LogModel(try #require(rig.panel()), rig.model)
-        log.versionChanged()
-        #expect(ids(log) == [0])
-        try await rig.send(cc(1, 2))
-        log.versionChanged()
-        #expect(ids(log) == [0], "too early")
+        #expect(ids(log) == [0] && !log.isEmpty && log.queries == 1)
+        for value in 0..<10 as Range<UInt32> { try await rig.send(cc(1, value)) }
         try await Task.sleep(for: .seconds(3 * LogModel.interval))
-        #expect(ids(log) == [0, 1])
+        #expect(ids(log) == Array(0...10))
+        #expect(log.queries <= 4)
+        let queries = log.queries
+        try await Task.sleep(for: .seconds(2 * LogModel.interval))
+        #expect(log.queries == queries, "nothing came")
         try await rig.send(cc(1, 3))
-        log.versionChanged()
-        #expect(ids(log) == [0, 1, 2], "the wait is over")
+        try await Task.sleep(for: .seconds(2 * LogModel.interval))
+        #expect(ids(log) == Array(0...11))
+    }
+
+    @Test("A log that is closed asks for nothing")
+    func closedLog() async throws {
+        let rig = Rig.running()
+        try await rig.send(cc(1, 1))
+        weak var log: LogModel?
+        do {
+            let open = LogModel(try #require(rig.panel()), rig.model)
+            log = open
+        }
+        #expect(log == nil)
+        try await rig.send(cc(1, 2))
+        try await Task.sleep(for: .seconds(2 * LogModel.interval))
     }
 
     @Test("A muted log does not grow, and is right after unmute")
     func mutedLog() async throws {
         let rig = Rig.running()
+        try await rig.send(cc(99, 0), cc(98, 1))
+        let log = LogModel(try #require(rig.panel()), rig.model)
+        rig.model.settings[portA].isMuted = true
+        try await rig.send(cc(6, 2))
+        try await Task.sleep(for: .seconds(2 * LogModel.interval))
+        #expect(ids(log) == [0, 1])
+        rig.model.settings[portA].isMuted = false
+        try await Task.sleep(for: .seconds(2 * LogModel.interval))
+        #expect(ids(log) == [2])
+    }
+
+    @Test("While held the log stays, then it catches up")
+    func heldLog() async throws {
+        let rig = Rig.running()
         try await rig.send(cc(1, 1))
         let log = LogModel(try #require(rig.panel()), rig.model)
-        log.versionChanged()
-        rig.model.settings[portA].isMuted = true
+        log.hold()
         try await rig.send(cc(1, 2))
-        log.versionChanged()
         try await Task.sleep(for: .seconds(2 * LogModel.interval))
         #expect(ids(log) == [0])
-        rig.model.settings[portA].isMuted = false
-        log.versionChanged()
+        log.release()
         #expect(ids(log) == [0, 1])
+    }
+
+    @Test("Copy gives the whole message with F0 and F7, also of one that was dropped but is shown whole")
+    func copySysEx() async throws {
+        let rig = Rig.running()
+        // 78 bytes of content in 13 packets.
+        for index in 0..<13 as Range<UInt32> {
+            let status: UInt32 = index == 0 ? 1 : index == 12 ? 3 : 2
+            _ = rig.capture.ring(portA)?.push(RawPacket(
+                timestamp: mach_absolute_time(), wordCount: 2, words: (0x3006_0000 | status << 20 | index, 0x0102_0304, 0, 0)
+            ))
+        }
+        try await rig.send(0x10FA_0000)
+        let log = LogModel(try #require(rig.panel()), rig.model)
+        var copied: [String] = []
+        log.copyText = { copied.append($0) }
+        let entry = try #require(log.pager.rows.first)
+        log.copySysEx(entry.id)
+        #expect(copied.map { $0.split(separator: " ").count } == [80])
+        #expect(copied.first?.hasPrefix("F0 00 00 01") == true && copied.first?.hasSuffix("04 F7") == true)
+        #expect(Formatting.log(entry).value == "80 bytes")
+        log.copySysEx(entry.id + 1)
+        #expect(copied.count == 1, "no SysEx")
+        rig.model.reset()
+        log.copySysEx(entry.id)
+        #expect(copied.count == 1, "its content is gone")
+    }
+
+    @Test("A muted log keeps the raw lines that a later data entry claims, until unmute")
+    func mutedClaims() async throws {
+        let rig = Rig.running()
+        try await rig.send(cc(7, 1), cc(99, 0), cc(98, 1))
+        rig.model.settings[portA].isMuted = true
+        let before = rig.model.log(portA, limit: 10).map(\.id)
+        try await rig.send(cc(6, 3))
+        #expect(before == [2, 1, 0] && rig.model.log(portA, limit: 10).map(\.id) == before)
+        #expect(rig.model.log(portA, limit: 10, before: 2).map(\.id) == [1, 0])
+        rig.model.settings[portA].isMuted = false
+        #expect(rig.model.log(portA, limit: 10).map(\.id) == [3, 0])
     }
 
     @Test("A composed line shows its raw messages and hides them again")
@@ -303,12 +403,11 @@ struct PanelTests {
         let rig = Rig.running()
         try await rig.send(cc(99, 0), cc(98, 123), cc(6, 3))
         let log = LogModel(try #require(rig.panel()), rig.model)
-        log.versionChanged()
         let line = try #require(log.pager.rows.first)
         #expect(log.pager.rows.count == 1 && Formatting.log(line).message == "NRPN 123")
-        log.toggle(line)
+        log.toggle(line.id)
         #expect(log.expanded[line.id]?.map { Formatting.log($0, raw: true).message } == ["CC 99", "CC 98", "CC 6"])
-        log.toggle(line)
+        log.toggle(line.id)
         #expect(log.expanded[line.id] == nil)
     }
 
@@ -317,12 +416,11 @@ struct PanelTests {
         let rig = Rig.running()
         try await rig.send(cc(1, 1))
         let log = LogModel(try #require(rig.panel()), rig.model)
-        log.versionChanged()
         let end = LogScroll(offset: 100, contentHeight: 280, height: 180), up = LogScroll(offset: 50, contentHeight: 280, height: 180)
         log.scrolled(to: up)
-        #expect(!log.pager.isFollowing)
+        #expect(!log.isFollowing)
         log.scrolled(to: end)
-        #expect(log.pager.isFollowing)
+        #expect(log.isFollowing)
     }
 
     @Test("An entry has the time of day it arrived at")

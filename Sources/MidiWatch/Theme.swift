@@ -46,6 +46,8 @@ enum Theme {
 
     /// The light left of a muted or offline section.
     static let dimmed = 0.3
+    /// The same for what SwiftUI draws; about as dark to the eye.
+    static let dimmedOpacity = 0.45
 
     /// A channel has the same colour in every group.
     static func channel(_ key: ChannelKey) -> ThemeColor {

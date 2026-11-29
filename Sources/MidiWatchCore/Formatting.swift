@@ -45,21 +45,43 @@ public enum Formatting {
         return "\(names[Int(note) % 12])\(Int(note) / 12 - 1)"
     }
 
-    public static func hex(_ bytes: [UInt8]) -> String {
-        bytes.map { hex($0, digits: 2) }.joined(separator: " ")
+    /// Two digits for each byte.
+    public static func hex(_ bytes: some Sequence<UInt8>) -> String {
+        let digits = Array("0123456789ABCDEF".utf8)
+        var text: [UInt8] = []
+        for byte in bytes {
+            if !text.isEmpty { text.append(UInt8(ascii: " ")) }
+            text.append(digits[Int(byte >> 4)])
+            text.append(digits[Int(byte & 0xF)])
+        }
+        return String(decoding: text, as: UTF8.self)
     }
 
-    /// The first `limit` bytes, 16 in a line; ` …` stands for what is beyond.
-    public static func hexLines(_ bytes: [UInt8], limit: Int) -> [String] {
-        let shown = bytes.prefix(limit)
+    /// A whole SysEx message as it was sent, with F0 and F7.
+    public static func sysEx(_ content: [UInt8]) -> String { hex([0xF0] + content + [0xF7]) }
+
+    /// How many bytes of a SysEx message the log shows, 16 in a line.
+    public static let sysExShown = 64
+    private static let bytesPerLine = 16
+
+    /// The bytes that are sent for a SysEx message with that much content.
+    public static func sysExSize(_ length: Int) -> Int { length + 2 }
+
+    public static func sysExLineCount(length: Int) -> Int {
+        (min(sysExSize(length), sysExShown) + bytesPerLine - 1) / bytesPerLine
+    }
+
+    /// The beginning of a SysEx message with F0 and F7; ` …` stands for what is beyond. `content` is at
+    /// least as much of the content as is shown, `length` what it was all together.
+    public static func sysExLines(_ content: [UInt8], length: Int) -> [String] {
+        let isCut = sysExSize(length) > sysExShown
+        let shown = isCut ? [0xF0] + content.prefix(sysExShown - 1) : [0xF0] + content + [0xF7]
         var lines = stride(from: 0, to: shown.count, by: bytesPerLine).map {
-            hex(Array(shown[$0..<min($0 + bytesPerLine, shown.count)]))
+            hex(shown[$0..<min($0 + bytesPerLine, shown.count)])
         }
-        if bytes.count > limit, !lines.isEmpty { lines[lines.count - 1] += " …" }
+        if isCut { lines[lines.count - 1] += " …" }
         return lines
     }
-
-    private static let bytesPerLine = 16
 
     private static func hex(_ value: some BinaryInteger, digits: Int) -> String {
         let text = String(value, radix: 16, uppercase: true)
@@ -163,7 +185,7 @@ public enum Formatting {
             LogText(message: "Song position", value: "\(sixteenths) (\(position(SongPosition(sixteenths: sixteenths))))")
         case .activeSensing: LogText(message: "Active Sensing", value: "")
         case .sysEx(let bytes), .sysExFragment(_, _, let bytes):
-            LogText(message: "SysEx", value: length(entry.sysExLength ?? bytes.count, isKept: !bytes.isEmpty))
+            LogText(message: "SysEx", value: size(entry.sysExLength ?? bytes.count, isKept: !bytes.isEmpty))
         case .other(let words):
             LogText(message: "Other", value: words.map { hex($0, digits: 8) }.joined(separator: " "))
         }
@@ -171,7 +193,7 @@ public enum Formatting {
 
     private static func named(_ note: UInt8) -> String { "\(note) (\(self.note(note)))" }
 
-    private static func length(_ count: Int, isKept: Bool) -> String {
-        (count == 1 ? "1 byte" : "\(count) bytes") + (count > 0 && !isKept ? ", content no longer kept" : "")
+    private static func size(_ length: Int, isKept: Bool) -> String {
+        "\(sysExSize(length)) bytes" + (length > 0 && !isKept ? ", content no longer kept" : "")
     }
 }

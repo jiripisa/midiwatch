@@ -15,7 +15,6 @@ struct LogView: View {
             LogHeader()
             Divider()
             Group {
-                // With its first page at once, so that it begins at its end.
                 if let log { LogList(panel: panel, log: log) }
             }
             .frame(maxWidth: .infinity)
@@ -24,53 +23,36 @@ struct LogView: View {
         .background(Theme.background.color.opacity(0.6), in: .rect(cornerRadius: 7))
         .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.panelEdge.color))
         .clipShape(.rect(cornerRadius: 7))
-        .opacity(panel.settings.isMuted || !panel.isOnline ? 0.6 : 1)
-        .onChange(of: panel.logVersion, initial: true) {
-            let log = log ?? LogModel(panel, model)
-            log.versionChanged()
-            self.log = log
+        .opacity(panel.settings.isMuted || !panel.isOnline ? Theme.dimmedOpacity : 1)
+        .onAppear {
+            if log == nil { log = LogModel(panel, model) }
         }
     }
 }
 
 private struct LogList: View {
 
-    @Environment(MonitorModel.self) private var model
     let panel: PanelModel
     let log: LogModel
 
     var body: some View {
-        LogTable(
-            rows: log.pager.rows, expanded: log.expanded, isFollowing: log.pager.isFollowing, showsGroup: panel.showsGroups,
-            log: log, date: { [model] in model.date(of: $0) }
-        )
-        .accessibilityLabel("Message log of \(panel.name)")
-        .overlay(alignment: .bottomTrailing) {
-            if !log.pager.isFollowing {
-                Button("Newest", systemImage: "arrow.down", action: log.follow)
-                    .controlSize(.small)
-                    .padding(6)
-                    .help("Go back to the newest messages")
+        LogTable(log: log, showsGroup: panel.showsGroups)
+            .accessibilityLabel("Message log of \(panel.name)")
+            .overlay(alignment: .bottomTrailing) {
+                if !log.isFollowing {
+                    Button("Newest", systemImage: "arrow.down", action: log.follow)
+                        .controlSize(.small)
+                        .background(Theme.panel.color, in: .capsule)
+                        .padding(6)
+                        .help("Go back to the newest messages")
+                }
             }
-        }
-        .overlay {
-            if log.pager.rows.isEmpty {
-                Text("No messages to show").foregroundStyle(.secondary)
+            .overlay {
+                if log.isEmpty {
+                    Text("No messages to show").foregroundStyle(.secondary)
+                }
             }
-        }
     }
-}
-
-/// The columns of the log.
-enum LogColumns {
-    static let rowHeight = 19.0
-    static let padding = 8.0
-    /// Keeps the values clear of the scroller.
-    static let trailing = 18.0
-    static let disclosure = 12.0
-    static let time = 92.0
-    static let channel = 42.0
-    static let spacing = 8.0
 }
 
 private struct LogHeader: View {

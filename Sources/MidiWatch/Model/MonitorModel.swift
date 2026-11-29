@@ -299,12 +299,15 @@ final class MonitorModel {
     }
 
     /// A page of a port's log, newest first, starting below the entry `before` and ending above `after`.
-    /// It has the kinds the filter lets through; that of a muted panel ends where it was muted.
+    /// It has the kinds the filter lets through; that of a muted panel is as it was when it was muted.
     func log(_ port: PortID, limit: Int, before: Int? = nil, after: Int? = nil) -> [LogEntry] {
         let kinds = settings[port].enabledKinds
         var end = before
-        if let newest = ports[port]?.newestLogEntry { end = min(end ?? .max, newest + 1) }
-        return engine.read(port) { $0.history.entries(matching: kinds, limit: limit, before: end, after: after) } ?? []
+        let newest = ports[port]?.newestLogEntry
+        if let newest { end = min(end ?? .max, newest + 1) }
+        return engine.read(port) {
+            $0.history.entries(matching: kinds, limit: limit, before: end, after: after, asOf: newest)
+        } ?? []
     }
 
     /// When a message arrived; nil before anything was monitored.

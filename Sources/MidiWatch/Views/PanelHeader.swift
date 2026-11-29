@@ -11,16 +11,18 @@ struct PanelHeader: View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
-                Text(panel.name)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
-                    .help(panel.name)
-                    .opacity(panel.isOnline ? 1 : 0.5)
-                    .accessibilityAddTraits(.isHeader)
-                ClockView(panel: panel)
-                TransportView(panel: panel)
+                Group {
+                    Text(panel.name)
+                        .font(.title2.weight(.semibold))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .layoutPriority(-1)
+                        .help(panel.name)
+                        .accessibilityAddTraits(.isHeader)
+                    ClockView(panel: panel)
+                    TransportView(panel: panel)
+                }
+                .opacity(panel.isOnline ? 1 : Theme.dimmedOpacity)
                 Spacer(minLength: 0)
                 controls($model.settings[panel.id])
             }
@@ -50,27 +52,61 @@ struct PanelHeader: View {
     }
 }
 
-/// The clock lamp and the tempo. A view of its own, as it changes on each beat.
+/// The clock lamp and the tempo.
 struct ClockView: View {
 
     let panel: PanelModel
 
     var body: some View {
-        if let clock = panel.clock {
+        if panel.hasClock {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(clock.isRunning ? Theme.accent.color : Theme.lampOff.color)
-                    .opacity(clock.isRunning && !clock.isOnBeat ? 0.4 : 1)
-                    .frame(width: 10, height: 10)
-                    .shadow(color: clock.isOnBeat ? Theme.accent.color : .clear, radius: 5)
-                Text(Formatting.bpm(clock.bpm))
-                    .monospacedDigit()
-                    .foregroundStyle(clock.bpm == nil ? .secondary : .primary)
-                    .fixedSize()
+                Color.clear.frame(width: 10, height: 10)
+                    .overlay { ClockLamp(panel: panel) }
+                Text(Formatting.bpm(888.8))
+                    .stablePlace { ClockTempo(panel: panel) }
             }
-            .accessibilityElement()
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Clock")
-            .accessibilityValue(clock.spoken)
+            .accessibilityValue(panel.clock?.spoken ?? "")
+        }
+    }
+}
+
+extension View {
+    /// Shows `content`, which changes often, in the place of this view, whose size does not. Nothing is
+    /// laid out anew then: a change of a size goes up to the canvas, and all panels are measured.
+    func stablePlace(alignment: Alignment = .leading, @ViewBuilder _ content: () -> some View) -> some View {
+        monospacedDigit()
+            .fixedSize()
+            .hidden()
+            .overlay(alignment: alignment, content: content)
+    }
+}
+
+private struct ClockLamp: View {
+
+    let panel: PanelModel
+
+    var body: some View {
+        if let clock = panel.clock {
+            Circle()
+                .fill(clock.isRunning ? Theme.accent.color : Theme.lampOff.color)
+                .opacity(clock.isRunning && !clock.isOnBeat ? 0.4 : 1)
+                .shadow(color: clock.isOnBeat ? Theme.accent.color : .clear, radius: 5)
+        }
+    }
+}
+
+private struct ClockTempo: View {
+
+    let panel: PanelModel
+
+    var body: some View {
+        if let clock = panel.clock {
+            Text(Formatting.bpm(clock.bpm))
+                .monospacedDigit()
+                .foregroundStyle(clock.bpm == nil ? .secondary : .primary)
+                .fixedSize()
         }
     }
 }
@@ -89,20 +125,30 @@ struct TransportView: View {
     let panel: PanelModel
 
     var body: some View {
-        if let transport = panel.transport {
+        if panel.hasTransport {
             HStack(spacing: 5) {
-                symbol("play.fill", isLit: transport.state == .playing, isFlashing: transport.isContinueFlash)
-                symbol("stop.fill", isLit: transport.state == .stopped)
-                if let position = transport.position {
-                    Text(Formatting.position(position))
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
+                TransportSymbols(panel: panel)
+                if panel.hasPosition {
+                    Text(Formatting.position(SongPosition(bar: 888, beat: 8)))
+                        .stablePlace { TransportPosition(panel: panel) }
                 }
             }
-            .accessibilityElement()
+            .accessibilityElement(children: .ignore)
             .accessibilityLabel("Transport")
-            .accessibilityValue(transport.spoken)
+            .accessibilityValue(panel.transport?.spoken ?? "")
+        }
+    }
+}
+
+private struct TransportSymbols: View {
+
+    let panel: PanelModel
+
+    var body: some View {
+        let transport = panel.transport
+        HStack(spacing: 5) {
+            symbol("play.fill", isLit: transport?.state == .playing, isFlashing: transport?.isContinueFlash == true)
+            symbol("stop.fill", isLit: transport?.state == .stopped)
         }
     }
 
@@ -110,6 +156,20 @@ struct TransportView: View {
         Image(systemName: name)
             .foregroundStyle(isFlashing ? .white : isLit ? Theme.accent.color : Theme.lampOff.color)
             .shadow(color: isFlashing ? Theme.accent.color : .clear, radius: 5)
+    }
+}
+
+private struct TransportPosition: View {
+
+    let panel: PanelModel
+
+    var body: some View {
+        if let position = panel.transport?.position {
+            Text(Formatting.position(position))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize()
+        }
     }
 }
 

@@ -43,6 +43,8 @@ final class SectionModel: Identifiable {
     @ObservationIgnored private(set) var frozenTime: DisplayTime?
     @ObservationIgnored private var lastActivity = 0.0
     @ObservationIgnored private var oldestTime: Double?
+    /// The end of the roll that `scrollBack` counts from.
+    @ObservationIgnored private var end: Double?
 
     init(_ id: SectionID) {
         self.id = id
@@ -68,9 +70,11 @@ final class SectionModel: Identifiable {
     func updateTime(now: Double, isRunning: Bool) {
         let isLive = isRunning && frozenTime == nil
         isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
-        scrollLimit = isLive
-            ? 0 : ScrollBack.limit(now: frozenTime?.now ?? now, oldest: oldestTime, window: settings.window)
-        scroll(to: scrollBack)
+        let newEnd = frozenTime?.now ?? now
+        scrollLimit = isLive ? 0 : ScrollBack.limit(now: newEnd, oldest: oldestTime, window: settings.window)
+        // It was another time.
+        scroll(to: newEnd == end ? scrollBack : 0)
+        end = newEnd
     }
 
     /// Scrolls the roll, as far as it goes.
@@ -92,6 +96,10 @@ final class PanelModel: Identifiable {
     private(set) var clock: ClockDisplay?
     /// Nil when there has been no transport message, or they are filtered out.
     private(set) var transport: TransportDisplay?
+    // For the layout, which need not know more of them.
+    private(set) var hasClock = false
+    private(set) var hasTransport = false
+    private(set) var hasPosition = false
     /// The activity lamp; dark while muted.
     private(set) var isActive = false
     /// The port uses more than one UMP group, so a channel's group is shown.
@@ -203,6 +211,9 @@ final class PanelModel: Identifiable {
         isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
         clock = ClockDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
         transport = TransportDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
+        hasClock = clock != nil
+        hasTransport = transport != nil
+        hasPosition = transport?.position != nil
         for section in sections { section.updateTime(now: now, isRunning: isRunning) }
     }
 

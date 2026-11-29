@@ -1,3 +1,5 @@
+import Foundation
+
 /// Changes whenever the log has something new to show.
 public struct LogVersion: Equatable, Sendable {
     /// The newest entry of the history to show.
@@ -11,12 +13,36 @@ public struct LogVersion: Equatable, Sendable {
     }
 }
 
+/// How the rows of a log have changed.
+public enum LogChange: Equatable, Sendable {
+    /// They are all others.
+    case reload
+    case rows(Rows)
+
+    public struct Rows: Equatable, Sendable {
+        /// The places of rows that went, as they were before.
+        public var removed = IndexSet()
+        /// The number of rows that came above, after that, and below.
+        public var prepended = 0
+        public var appended = 0
+
+        public init(removed: IndexSet = IndexSet(), prepended: Int = 0, appended: Int = 0) {
+            self.removed = removed
+            self.prepended = prepended
+            self.appended = appended
+        }
+
+        var isEmpty: Bool { removed.isEmpty && prepended == 0 && appended == 0 }
+    }
+}
+
 /// The part of a port's log that is loaded: the newest page, what came after it, and the older pages
 /// the user scrolled to.
 ///
 /// It asks the history only for what it does not have. Following the end it stays small. While the
 /// user has scrolled up, it grows, so that nothing moves; only so far, as the user may be away: then
-/// there is a hole between the rows and the newest, until it follows again.
+/// there is a hole between the rows and the newest, until it follows again. Of SysEx messages it keeps
+/// only what is shown, so that it holds nothing the history has dropped.
 public struct LogPager: Sendable {
 
     /// Entries newest first, at most `limit`, with IDs below `before` and above `after`.
@@ -43,24 +69,34 @@ public struct LogPager: Sendable {
 
     public init() {}
 
-    /// Takes in what is new. Asks for nothing when the version is the same.
-    public mutating func update(_ new: LogVersion, _ fetch: Fetch) {
-        guard new != version else { return }
+    /// The place of a row, or of the first one after it.
+    public func place(of id: Int) -> Int {
+        var low = 0, high = rows.count
+        while low < high {
+            let middle = (low + high) / 2
+            if rows[middle].id < id { low = middle + 1 } else { high = middle }
+        }
+        return low
+    }
+
+    /// Takes in what is new; nil when the rows stay. Asks for nothing when the version is the same.
+    public mutating func update(_ new: LogVersion, _ fetch: Fetch) -> LogChange? {
+        guard new != version else { return nil }
         let old = version
         version = new
         guard let old, old.kinds == new.kinds, let oldNewest = old.newest, let newest = new.newest, newest >= oldNewest else {
             return reload(fetch)
         }
-        if !hasNewer { append(above: max(oldNewest, rows.last?.id ?? oldNewest), fetch) }
+        return hasNewer ? nil : append(above: max(oldNewest, rows.last?.id ?? oldNewest), fetch)
     }
 
     /// Adds a page above the rows.
-    public mutating func loadOlder(_ fetch: Fetch) {
-        guard hasOlder, let first = rows.first else { return }
-        // A part of a composed line is no entry of its own, so none of these can be one.
-        let page = fetch(Self.pageSize, first.id, nil)
+    public mutating func loadOlder(_ fetch: Fetch) -> LogChange? {
+        guard hasOlder, let first = rows.first else { return nil }
+        let page = load(fetch, Self.pageSize, before: first.id)
         rows.insert(contentsOf: page.reversed(), at: 0)
         hasOlder = page.count == Self.pageSize
+        return page.isEmpty ? nil : .rows(.init(prepended: page.count))
     }
 
     /// The user scrolled up.
@@ -71,40 +107,66 @@ public struct LogPager: Sendable {
     }
 
     /// The user is back at the end.
-    public mutating func follow(_ new: LogVersion, _ fetch: Fetch) {
+    public mutating func follow(_ new: LogVersion, _ fetch: Fetch) -> LogChange? {
         isFollowing = true
-        if hasNewer {
-            version = new
-            reload(fetch)
-        } else {
-            update(new, fetch)
-        }
+        guard hasNewer else { return update(new, fetch) }
+        version = new
+        return reload(fetch)
     }
 
-    private mutating func reload(_ fetch: Fetch) {
-        let page = fetch(Self.pageSize, nil, nil)
+    /// In place of the row of the same ID.
+    public mutating func replace(_ entry: LogEntry) {
+        let place = place(of: entry.id)
+        guard rows.indices.contains(place), rows[place].id == entry.id else { return }
+        rows[place] = Self.short(entry)
+    }
+
+    private static func short(_ entry: LogEntry) -> LogEntry { entry.withContent(atMost: Formatting.sysExShown) }
+
+    private func load(_ fetch: Fetch, _ limit: Int, before: Int? = nil, after: Int? = nil) -> [LogEntry] {
+        fetch(limit, before, after).map(Self.short)
+    }
+
+    private mutating func reload(_ fetch: Fetch) -> LogChange {
+        let page = load(fetch, Self.pageSize)
         rows = page.reversed()
         hasOlder = page.count == Self.pageSize
         hasNewer = false
         isFollowing = true
+        return .reload
     }
 
-    private mutating func append(above known: Int, _ fetch: Fetch) {
+    private mutating func append(above known: Int, _ fetch: Fetch) -> LogChange? {
         let limit = isFollowing ? Self.pageSize : Self.maximumNew - newCount
         // One more than there is room for shows that there are more.
-        let new = fetch(limit + 1, nil, known)
+        let new = load(fetch, limit + 1, after: known)
         guard new.count <= limit else {
-            if isFollowing { reload(fetch) } else { hasNewer = true }
-            return
+            if isFollowing { return reload(fetch) }
+            hasNewer = true
+            return nil
         }
-        let claimed = Set(new.flatMap(\.rawIDs)).subtracting(new.map(\.id))
-        if !claimed.isEmpty { rows.removeAll { claimed.contains($0.id) } }
-        rows += new.reversed()
-        newCount += new.count
-        if isFollowing, rows.count > Self.maximumFollowing {
-            rows.removeFirst(rows.count - Self.pageSize)
+        var change = LogChange.Rows(appended: new.count)
+        // What a new line claims. The rows have their IDs in order.
+        for entry in new {
+            for id in entry.rawIDs where id != entry.id {
+                let place = place(of: id)
+                if rows.indices.contains(place), rows[place].id == id { change.removed.insert(place) }
+            }
+        }
+        if isFollowing, rows.count - change.removed.count + new.count > Self.maximumFollowing {
+            // Down to a page, with the new ones.
+            var kept = rows.count - change.removed.count + new.count
+            // (What `IndexSet.insert` returns does not say whether it was there already.)
+            for place in rows.indices where kept > Self.pageSize && !change.removed.contains(place) {
+                change.removed.insert(place)
+                kept -= 1
+            }
             hasOlder = true
         }
+        for range in change.removed.rangeView.reversed() { rows.removeSubrange(range) }
+        rows += new.reversed()
+        newCount += new.count
+        return change.isEmpty ? nil : .rows(change)
     }
 }
 

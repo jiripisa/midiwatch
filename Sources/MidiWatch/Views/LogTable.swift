@@ -2,136 +2,135 @@ import AppKit
 import MidiWatchCore
 import SwiftUI
 
-/// The rows of a log. A table of AppKit, because SwiftUI only estimates the height of rows it has
-/// not drawn, and then neither the end nor the place the user scrolled to stays exact while rows come.
+/// The rows of a log. Of AppKit, because SwiftUI only estimates the height of rows it has not drawn, and
+/// then neither the end nor the place the user scrolled to stays exact while rows come; and because rows
+/// that are views, also those of `NSTableView`, take several milliseconds when all in view are new.
+/// The log tells it what changed, past SwiftUI; only that is done.
 struct LogTable: NSViewRepresentable {
 
-    let rows: [LogEntry]
-    let expanded: [Int: [LogEntry]]
-    let isFollowing: Bool
-    let showsGroup: Bool
     let log: LogModel
-    let date: (Double) -> Date?
+    let showsGroup: Bool
 
-    func makeNSView(context: Context) -> NSScrollView { context.coordinator.scrollView }
+    func makeNSView(context: Context) -> LogScrollView { LogScrollView(log, showsGroup: showsGroup) }
 
-    func updateNSView(_ view: NSScrollView, context: Context) {
-        context.coordinator.show(self)
-    }
-
-    func makeCoordinator() -> Coordinator { Coordinator() }
-
-    @MainActor
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-
-        let scrollView = LogScrollView()
-        private let table = NSTableView()
-        private var shown: LogTable?
-        /// The rows move by themselves, not by the user.
-        private var isAdjusting = false
-
-        override init() {
-            super.init()
-            let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("row"))
-            column.resizingMask = .autoresizingMask
-            table.addTableColumn(column)
-            table.columnAutoresizingStyle = .uniformColumnAutoresizingStyle
-            table.headerView = nil
-            table.style = .plain
-            table.intercellSpacing = .zero
-            table.backgroundColor = .clear
-            table.selectionHighlightStyle = .none
-            table.focusRingType = .none
-            table.dataSource = self
-            table.delegate = self
-            scrollView.documentView = table
-            scrollView.drawsBackground = false
-            scrollView.hasVerticalScroller = true
-            scrollView.autohidesScrollers = true
-            scrollView.horizontalScrollElasticity = .none
-            scrollView.contentView.postsBoundsChangedNotifications = true
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: scrollView.contentView
-            )
-        }
-
-        /// The rows in view stay where they are, unless the log follows its end.
-        func show(_ new: LogTable) {
-            let place = new.isFollowing ? nil : firstVisible
-            shown = new
-            adjust {
-                table.reloadData()
-                table.tile()
-                if let place, let row = new.rows.firstIndex(where: { $0.id >= place.id }) {
-                    scroll(to: table.rect(ofRow: row).minY + place.offset)
-                } else if new.isFollowing {
-                    scroll(to: table.frame.height - scrollView.contentView.bounds.height)
-                }
-            }
-        }
-
-        /// The uppermost row in view, and how far it is scrolled out of it.
-        private var firstVisible: (id: Int, offset: Double)? {
-            let top = scrollView.contentView.bounds.minY
-            let row = table.row(at: CGPoint(x: 1, y: max(top, 0)))
-            guard let rows = shown?.rows, rows.indices.contains(row) else { return nil }
-            return (rows[row].id, Double(top - table.rect(ofRow: row).minY))
-        }
-
-        private func scroll(to y: Double) {
-            scrollView.contentView.scroll(to: CGPoint(x: 0, y: max(y, 0)))
-            scrollView.reflectScrolledClipView(scrollView.contentView)
-        }
-
-        private func adjust(_ body: () -> Void) {
-            isAdjusting = true
-            body()
-            isAdjusting = false
-        }
-
-        @objc private func moved() {
-            guard !isAdjusting, let shown, !shown.rows.isEmpty else { return }
-            let clip = scrollView.contentView.bounds
-            // Before it has its size, or while that changes, it is not the user either.
-            guard clip.height > 0 else { return }
-            shown.log.scrolled(to: LogScroll(offset: clip.minY, contentHeight: table.frame.height, height: clip.height))
-        }
-
-        // MARK: The table
-
-        func numberOfRows(in tableView: NSTableView) -> Int { shown?.rows.count ?? 0 }
-
-        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-            guard let entry = shown?.rows[row] else { return LogColumns.rowHeight }
-            return LogRow.height(entry, rawCount: shown?.expanded[entry.id]?.count ?? 0)
-        }
-
-        func tableView(_ tableView: NSTableView, shouldSelectRow row: Int) -> Bool { false }
-
-        func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-            guard let shown else { return nil }
-            let entry = shown.rows[row]
-            let content = LogRow(
-                entry: entry, raw: shown.expanded[entry.id], showsGroup: shown.showsGroup, date: shown.date,
-                toggle: { [log = shown.log] in log.toggle(entry) }
-            )
-            let identifier = NSUserInterfaceItemIdentifier("row")
-            if let view = tableView.makeView(withIdentifier: identifier, owner: nil) as? NSHostingView<LogRow> {
-                view.rootView = content
-                return view
-            }
-            let view = NSHostingView(rootView: content)
-            view.identifier = identifier
-            view.sizingOptions = []
-            return view
-        }
+    func updateNSView(_ view: LogScrollView, context: Context) {
+        view.document.showsGroup = showsGroup
     }
 }
 
-/// Leaves scrolling to the canvas when there is nothing to scroll here.
 final class LogScrollView: NSScrollView {
+
+    let document: LogDocument
+    private let log: LogModel
+    /// The rows move by themselves, not by the user.
+    private var isAdjusting = false
+
+    init(_ log: LogModel, showsGroup: Bool) {
+        self.log = log
+        document = LogDocument(log, showsGroup: showsGroup)
+        super.init(frame: .zero)
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        horizontalScrollElasticity = .none
+        documentView = document
+        contentView.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: contentView
+        )
+        log.onChange = { [weak self] in self?.apply($0) }
+        log.onRowChange = { [weak self] id in
+            self?.adjust { $0.document.rowChanged(id) }
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("not used")
+    }
+
+    // MARK: Changes
+
+    /// The rows in view stay where they are, unless the log follows its end.
+    private func apply(_ change: LogChange) {
+        adjust { view in
+            switch change {
+            case .reload:
+                view.document.reload()
+            case .rows(let rows):
+                // What comes below the rows in view moves nothing. What goes or comes above does.
+                let top = view.contentView.bounds.minY
+                let place = view.placeAfter(rows, of: top)
+                view.document.apply(rows)
+                if let place, !view.log.isFollowing { view.scroll(toY: place) }
+            }
+            if view.log.isFollowing { view.scrollToEnd() }
+            view.document.showVisible(isChanged: view.changesVisible(change))
+        }
+    }
+
+    /// Where `top` will be after a change, nil when it stays. To be called before the change is applied.
+    private func placeAfter(_ rows: LogChange.Rows, of top: Double) -> Double? {
+        let stack = document.stack
+        guard rows.prepended > 0 || !rows.removed.isEmpty, let first = stack.row(at: top) else { return nil }
+        let above = rows.removed.reduce(0) { $1 < first ? $0 + stack.height(of: $1) : $0 }
+        let added = log.pager.rows.prefix(rows.prepended).reduce(0) {
+            $0 + LogRowText.height($1, rawCount: log.expanded[$1.id]?.count ?? 0)
+        }
+        // Of a first row that goes, the next one takes the place.
+        let start = rows.removed.contains(first) ? stack.top(of: first) : top
+        return start - above + added
+    }
+
+    /// Rows that come only below those in view change nothing there.
+    private func changesVisible(_ change: LogChange) -> Bool {
+        guard case .rows(let rows) = change, rows.prepended == 0, rows.removed.isEmpty else { return true }
+        return document.stack.top(of: document.stack.count - rows.appended) < contentView.bounds.maxY
+    }
+
+    private func adjust(_ body: (LogScrollView) -> Void) {
+        let wasAdjusting = isAdjusting
+        isAdjusting = true
+        body(self)
+        isAdjusting = wasAdjusting
+    }
+
+    // MARK: Scrolling
+
+    private func scroll(toY y: Double) {
+        let y = max(y, 0)
+        guard contentView.bounds.minY != y else { return }
+        contentView.scroll(to: CGPoint(x: 0, y: y))
+        reflectScrolledClipView(contentView)
+    }
+
+    private func scrollToEnd() {
+        scroll(toY: document.frame.height - contentView.bounds.height)
+    }
+
+    @objc private func moved() {
+        adjust { $0.document.fitIfNear() }
+        document.showVisible()
+        let clip = contentView.bounds
+        guard !isAdjusting, !log.isEmpty, clip.height > 0 else { return }
+        log.scrolled(to: LogScroll(offset: clip.minY, contentHeight: document.frame.height, height: clip.height))
+    }
+
+    /// Its size comes after the first rows.
+    override func tile() {
+        super.tile()
+        adjust { view in
+            if view.document.frame.width != view.contentView.bounds.width {
+                view.document.setFrameSize(CGSize(width: view.contentView.bounds.width, height: view.document.frame.height))
+            }
+            if view.log.isFollowing { view.scrollToEnd() }
+            view.document.showVisible()
+        }
+    }
+
+    /// Leaves scrolling to the canvas when there is nothing to scroll here.
     override func scrollWheel(with event: NSEvent) {
-        if let documentView, documentView.frame.height > contentView.bounds.height {
+        if document.frame.height > contentView.bounds.height {
             super.scrollWheel(with: event)
         } else {
             nextResponder?.scrollWheel(with: event)

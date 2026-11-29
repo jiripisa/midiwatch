@@ -51,7 +51,19 @@ enum Pictures {
         if let roll = view as? RollNSView {
             guard roll.bounds.width > 0, roll.bounds.height > 0 else { return }
             let scene = RollScene(roll.inputs(), size: roll.bounds.size, scale: scale)
-            let image = NSImageView(image: try Offscreen().image(scene).nsImage(size: roll.bounds.size))
+            let drawn = try Offscreen().image(scene).nsImage(size: roll.bounds.size)
+            roll.showLabels()
+            let withLabels = NSImage(size: roll.bounds.size, flipped: false) { rect in
+                drawn.draw(in: rect)
+                if let context = NSGraphicsContext.current?.cgContext {
+                    // `render` takes no notice of the layer's own flipped geometry.
+                    context.translateBy(x: 0, y: rect.height)
+                    context.scaleBy(x: 1, y: -1)
+                    roll.labels.layer.render(in: context)
+                }
+                return true
+            }
+            let image = NSImageView(image: withLabels)
             image.imageScaling = .scaleNone
             image.frame = roll.bounds
             roll.addSubview(image)

@@ -59,14 +59,19 @@ private struct ChannelIndicatorsView: View, Equatable {
         HStack(spacing: 10) {
             Text(title)
                 .frame(width: 84, alignment: .leading)
-            bar()
-                .frame(height: 10)
-            Text(value)
+            Color.clear.frame(height: 10)
+                .overlay { bar() }
+            // Its place is wide enough for all values, see `stablePlace`.
+            Text("0")
                 .font(.body.weight(.semibold))
-                .monospacedDigit()
-                .lineLimit(1)
-                .frame(minWidth: 96, alignment: .trailing)
-                .fixedSize()
+                .hidden()
+                .frame(width: 96)
+                .overlay(alignment: .trailing) {
+                    Text(value)
+                        .font(.body.weight(.semibold))
+                        .monospacedDigit()
+                        .fixedSize()
+                }
         }
         .accessibilityElement()
         .accessibilityLabel(

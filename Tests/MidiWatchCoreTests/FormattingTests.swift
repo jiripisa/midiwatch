@@ -101,14 +101,30 @@ struct FormattingTests {
         #expect(Formatting.hex([UInt8](repeating: 1, count: 65)).count == 65 * 3 - 1)
     }
 
-    @Test("Hex lines have 16 bytes, and the last of them what is cut")
-    func hexLines() {
-        #expect(Formatting.hexLines([], limit: 64).isEmpty)
-        #expect(Formatting.hexLines([1, 2], limit: 64) == ["01 02"])
-        let line = Array(repeating: "07", count: 16).joined(separator: " ")
-        #expect(Formatting.hexLines([UInt8](repeating: 7, count: 17), limit: 64) == [line, "07"])
-        #expect(Formatting.hexLines([UInt8](repeating: 7, count: 64), limit: 64) == [line, line, line, line])
-        #expect(Formatting.hexLines([UInt8](repeating: 7, count: 65), limit: 64) == [line, line, line, line + " …"])
+    @Test("A SysEx message has F0 and F7, 16 bytes in a line, and what is beyond 64 bytes is cut")
+    func sysExLines() {
+        #expect(Formatting.sysExLines([], length: 0) == ["F0 F7"])
+        #expect(Formatting.sysExLines([0x7E, 0x7F], length: 2) == ["F0 7E 7F F7"])
+        let line = Array(repeating: "07", count: 16).joined(separator: " "), start = "F0 " + line.dropFirst(3)
+        let all = [UInt8](repeating: 7, count: 100)
+        #expect(Formatting.sysExLines(Array(all.prefix(14)), length: 14) == [start.dropLast(2) + "F7"])
+        #expect(Formatting.sysExLines(Array(all.prefix(15)), length: 15) == [start, "F7"])
+        #expect(Formatting.sysExLines(Array(all.prefix(62)), length: 62) == [start, line, line, line.dropLast(2) + "F7"])
+        #expect(Formatting.sysExLines(Array(all.prefix(63)), length: 63) == [start, line, line, line + " …"])
+        // Only as much of the content as is shown.
+        #expect(Formatting.sysExLines(Array(all.prefix(64)), length: 100) == [start, line, line, line + " …"])
+    }
+
+    @Test("The number of lines needs only the length", arguments: [0, 2, 14, 15, 62, 63, 100, 1_000_000])
+    func sysExLineCount(length: Int) {
+        let content = [UInt8](repeating: 7, count: min(length, 64))
+        #expect(Formatting.sysExLineCount(length: length) == Formatting.sysExLines(content, length: length).count)
+    }
+
+    @Test("A copied SysEx message is whole")
+    func sysExCopy() {
+        #expect(Formatting.sysEx([1, 2]) == "F0 01 02 F7")
+        #expect(Formatting.sysEx([UInt8](repeating: 1, count: 1000)).count == 1002 * 3 - 1)
     }
 
     @Test("Scroll back says how far")
@@ -149,12 +165,11 @@ struct FormattingTests {
         #expect(Formatting.log(entry, raw: true) == LogText(message: "CC 6", value: "3"))
     }
 
-    @Test("SysEx has its length, also when its content was dropped")
+    @Test("SysEx has its length with F0 and F7, also when its content was dropped")
     func sysEx() {
-        #expect(text(.sysEx([1, 2]), sysExLength: 2) == LogText(message: "SysEx", value: "2 bytes"))
-        #expect(text(.sysEx([1]), sysExLength: 1) == LogText(message: "SysEx", value: "1 byte"))
-        #expect(text(.sysEx([]), sysExLength: 0) == LogText(message: "SysEx", value: "0 bytes"))
-        #expect(text(.sysEx([]), sysExLength: 5) == LogText(message: "SysEx", value: "5 bytes, content no longer kept"))
+        #expect(text(.sysEx([1, 2]), sysExLength: 2) == LogText(message: "SysEx", value: "4 bytes"))
+        #expect(text(.sysEx([]), sysExLength: 0) == LogText(message: "SysEx", value: "2 bytes"))
+        #expect(text(.sysEx([]), sysExLength: 5) == LogText(message: "SysEx", value: "7 bytes, content no longer kept"))
     }
 }
 

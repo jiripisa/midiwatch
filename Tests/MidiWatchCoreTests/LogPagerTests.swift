@@ -35,9 +35,27 @@ struct LogPagerTests {
 
     private let source = Source()
     private var pager = LogPager()
+    /// The rows a table shows that is told only of the changes.
+    private var table: [Int] = []
     private let page = LogPager.pageSize
 
-    private mutating func update() { pager.update(source.version, source.fetch) }
+    /// Every change must lead from the rows before to the rows after.
+    private mutating func apply(_ change: LogChange?) {
+        switch change {
+        case nil: break
+        case .reload: table = ids
+        case .rows(let rows):
+            for place in rows.removed.reversed() { table.remove(at: place) }
+            table = Array(ids.prefix(rows.prepended)) + table + Array(ids.suffix(rows.appended))
+        }
+        #expect(table == ids)
+    }
+
+    private mutating func update() { apply(pager.update(source.version, source.fetch)) }
+
+    private mutating func older() { apply(pager.loadOlder(source.fetch)) }
+
+    private mutating func follow() { apply(pager.follow(source.version, source.fetch)) }
 
     private var ids: [Int] { pager.rows.map(\.id) }
 
@@ -124,16 +142,16 @@ struct LogPagerTests {
     }
 
     @Test("Older pages come above, until there are none")
-    mutating func older() {
+    mutating func olderPages() {
         source.add(2 * page + 10)
         update()
         pager.stopFollowing()
-        pager.loadOlder(source.fetch)
+        older()
         #expect(ids == Array(10..<2 * page + 10) && pager.hasOlder)
-        pager.loadOlder(source.fetch)
+        older()
         #expect(ids == Array(0..<2 * page + 10) && !pager.hasOlder)
         let queries = source.queries.count
-        pager.loadOlder(source.fetch)
+        older()
         #expect(source.queries.count == queries)
     }
 
@@ -161,7 +179,7 @@ struct LogPagerTests {
         pager.stopFollowing()
         source.add(2 * LogPager.maximumNew)
         update()
-        pager.follow(source.version, source.fetch)
+        follow()
         #expect(pager.isFollowing && !pager.hasNewer && pager.hasOlder)
         #expect(ids == Array(source.newest! + 1 - page ... source.newest!))
     }
@@ -173,7 +191,7 @@ struct LogPagerTests {
         pager.stopFollowing()
         source.add(10)
         update()
-        pager.follow(source.version, source.fetch)
+        follow()
         #expect(ids == Array(0..<page + 10) && pager.isFollowing)
     }
 
@@ -205,13 +223,61 @@ struct LogPagerTests {
         source.add(5)
         let old = source.version
         source.add(5)
-        pager.update(old, source.fetch)
+        apply(pager.update(old, source.fetch))
         #expect(ids == Array(0..<10))
         update()
         #expect(ids == Array(0..<10))
         source.add(1)
         update()
         #expect(ids == Array(0..<11))
+    }
+
+    @Test("Claims, new rows and the bound together: the table gets to the same rows")
+    mutating func allChanges() {
+        source.add(LogPager.maximumFollowing - 2)
+        for _ in 0..<12 {
+            update()
+            source.add(60)
+            let newest = source.newest!
+            source.compose(onto: newest, claiming: [newest - 70, newest - 3])
+        }
+        update()
+        #expect(pager.rows.count <= LogPager.maximumFollowing)
+    }
+
+    @Test("Bounded while old rows are claimed, exactly a page is left")
+    mutating func boundedWithClaims() {
+        // Page by page, as more at once is a reload.
+        for _ in 0..<3 {
+            source.add(page - 40)
+            update()
+        }
+        #expect(ids.count == 3 * (page - 40))
+        source.add(page)
+        source.compose(onto: source.newest!, claiming: [0, 1, 2])
+        update()
+        #expect(ids.count == page)
+    }
+
+    @Test("The place of a row, or of the next one")
+    mutating func place() {
+        source.add(5)
+        source.compose(onto: 4, claiming: [1, 2])
+        update()
+        #expect(ids == [0, 3, 4])
+        #expect([0, 1, 3, 4, 9].map(pager.place) == [0, 1, 1, 2, 3])
+    }
+
+    @Test("Of SysEx messages it holds no more than is shown, as the history drops them")
+    mutating func sysExContent() {
+        source.history.append(.sysEx([UInt8](repeating: 1, count: 100_000)), at: 0)
+        source.history.append(.sysEx([1, 2]), at: 0)
+        update()
+        source.history.append(.sysEx([UInt8](repeating: 1, count: 70)), at: 0)
+        update()
+        #expect(pager.rows.map { row in if case .sysEx(let bytes) = row.message { bytes.count } else { -1 } } == [64, 2, 64])
+        #expect(pager.rows.map { row in if case .sysEx(let bytes) = row.raw { bytes.count } else { -1 } } == [64, 2, 64])
+        #expect(pager.rows.map(\.sysExLength) == [100_000, 2, 70])
     }
 
     // MARK: Where it is scrolled to

@@ -11,15 +11,23 @@ public struct LogEntry: Identifiable, Sendable {
     public let rawIDs: [Int]
     /// A marker for an interruption; `raw` and `message` are `.other([])`.
     public let isGap: Bool
-    /// The original byte count of a SysEx message, also when its content was dropped.
+    /// The original byte count of a SysEx message, without F0 and F7, also when its content was dropped.
     public let sysExLength: Int?
+
+    /// With at most so many bytes of a SysEx message's content.
+    func withContent(atMost limit: Int) -> LogEntry {
+        guard case .sysEx(let bytes) = message, bytes.count > limit else { return self }
+        let short = MIDIMessage.sysEx(Array(bytes.prefix(limit)))
+        return LogEntry(id: id, time: time, raw: short, message: short, rawIDs: rawIDs, isGap: isGap, sysExLength: sysExLength)
+    }
 }
 
 /// The bounded message history of one MIDI port: a circular buffer of the newest messages.
 public struct History: Sendable {
     private struct Slot: Sendable {
         var entry: LogEntry
-        var isPart: Bool
+        /// The composed line that claimed it first; nil for a line of its own.
+        var claimedBy: Int?
         var contentBytes: Int
     }
 
@@ -97,7 +105,7 @@ public struct History: Sendable {
         var parts = Set<Int>()
         for claimed in ids where claimed != id {
             guard let i = index(of: claimed), !slots[i].entry.isGap else { continue }
-            slots[i].isPart = true
+            if slots[i].claimedBy == nil { slots[i].claimedBy = id }
             if slots[i].entry.rawIDs.isEmpty {
                 parts.insert(claimed)
             } else {
@@ -120,9 +128,10 @@ public struct History: Sendable {
 
     /// Top-level entries, newest first, starting below `before` (or at the newest). Gaps are always
     /// included, parts of composed lines are left out. Walks back only as far as the page needs, and
-    /// never to `after` or below.
+    /// never to `after` or below. With `asOf` it is as it was when that entry was the newest: what later
+    /// ones claimed is still a line of its own.
     public func entries(
-        matching kinds: Set<MessageKind>, limit: Int, before id: Int?, after: Int? = nil
+        matching kinds: Set<MessageKind>, limit: Int, before id: Int?, after: Int? = nil, asOf: Int? = nil
     ) -> [LogEntry] {
         guard limit > 0, !slots.isEmpty else { return [] }
         let newest = firstID + slots.count - 1
@@ -131,7 +140,8 @@ public struct History: Sendable {
         var page: [LogEntry] = []
         while current >= oldest, page.count < limit {
             let slot = slots[(head + (current - firstID)) % slots.count]
-            if !slot.isPart, slot.entry.isGap || slot.entry.message.kind.map(kinds.contains) == true {
+            let isPart = slot.claimedBy.map { $0 <= asOf ?? .max } ?? false
+            if !isPart, slot.entry.isGap || slot.entry.message.kind.map(kinds.contains) == true {
                 page.append(slot.entry)
             }
             current -= 1
@@ -156,7 +166,7 @@ public struct History: Sendable {
                 id: id, time: time, raw: raw, message: raw, rawIDs: [],
                 isGap: isGap, sysExLength: sysExLength
             ),
-            isPart: false,
+            claimedBy: nil,
             contentBytes: contentBytes
         )
         if slots.count < capacity {

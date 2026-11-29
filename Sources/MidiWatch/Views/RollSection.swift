@@ -18,7 +18,6 @@ struct RollSection: View {
         VStack(alignment: .leading, spacing: 4) {
             RollView { [model, panel, section] in model.rollInputs(section, of: panel) }
                 .accessibilityLabel(isOpen ? "Keyboard and piano roll" : "Keyboard")
-                .overlay { RollLabelsView(panel: panel, section: section) }
                 .overlay { if section.scrollLimit > 0, isOpen { RollDrag(section: section) } }
                 .frame(height: height)
                 .clipShape(.rect(cornerRadius: 6))
@@ -32,46 +31,6 @@ struct RollSection: View {
         let settings = section.settings
         guard settings.rollOpen else { return Self.keyLength + RollFrames.glowMargin }
         return settings.view == .rising ? Self.rollHeight + Self.keyLength + RollFrames.glowMargin : Self.sidewaysHeight
-    }
-}
-
-/// The names of the C keys, and the beat numbers, which move with the roll. They are drawn over it.
-private struct RollLabelsView: View {
-
-    @Environment(MonitorModel.self) private var model
-    let panel: PanelModel
-    let section: SectionModel
-
-    var body: some View {
-        // Only beats move.
-        let moves = model.isLive(section, of: panel) && section.settings.rollOpen && model.gridPort != nil
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: !moves)) { _ in
-            let inputs = model.rollInputs(section, of: panel)
-            Canvas { context, size in
-                let frames = inputs.frames(size: size)
-                let keyboard = KeyboardLayout(range: inputs.keyRange, size: frames.keys.size, orientation: inputs.orientation)
-                for label in RollLabels.octaves(keyboard, in: frames.keys) {
-                    context.draw(
-                        Text(label.text).font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Theme.blackKey.color.opacity(0.7 * max(inputs.dim, 0.6))),
-                        at: label.position
-                    )
-                }
-                guard let roll = frames.roll, inputs.grid != nil else { return }
-                let layout = RollLayout(
-                    range: inputs.keyRange, size: roll.size, orientation: inputs.orientation, window: inputs.window
-                )
-                let lines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: inputs.shownNow)
-                for label in RollLabels.beats(lines, layout, now: inputs.shownNow, in: roll) {
-                    context.draw(
-                        Text(label.text).font(.system(size: 10)).foregroundStyle(Theme.gridLine.color.opacity(inputs.dim)),
-                        at: label.position
-                    )
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

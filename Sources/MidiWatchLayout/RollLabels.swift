@@ -33,46 +33,68 @@ public struct RollLabel: Equatable, Sendable {
     public let position: CGPoint
 }
 
-/// The texts over the keys and the roll.
+/// The texts over the keys and the roll. None is cut by the edge of its frame.
 public enum RollLabels {
-    /// Less room than this along the keys or the time, and a text is left out.
+    /// Half the size of a beat number.
+    static let halfHeight: CGFloat = 6
+    static let halfWidth: CGFloat = 4
+    /// Beat numbers with less room along the time are left out.
     static let minimumSpacing: CGFloat = 16
+    /// Octave names need more: along the keys when rising, and up them, where the names stand on several
+    /// keys if those are thinner than a name.
+    static let octaveSpacing: CGFloat = 22
+    static let octaveSpacingThinKeys: CGFloat = 40
+    static let thinKey: CGFloat = 8
+    /// Half the size of an octave name, about: as much of it must be within the frame.
+    static let octaveHalfSize: CGFloat = 4.5
     /// From the front end of a key, and of a beat number from the edge of the roll.
     static let octaveInset: CGFloat = 10
     static let octaveInsetSideways: CGFloat = 12
     static let beatInset: CGFloat = 10
     static let beatInsetSideways: CGFloat = 8
+    /// Between a grid line and the middle of its number, so that the line does not strike it through.
+    static let beatGap: CGFloat = 7
+    /// The same when rising, where the number lies above the line.
+    static let beatGapRising: CGFloat = 9
 
-    /// The names of the C keys; note 60 is C4. `frame` is where the keyboard lies.
+    /// The names of the C keys; note 60 is C4. Crowded ones are thinned evenly. `frame` is where the keyboard lies.
     public static func octaves(_ keyboard: KeyboardLayout, in frame: CGRect) -> [RollLabel] {
+        let isRising = keyboard.orientation == .rising
         let white = keyboard.rect(for: keyboard.noteRange.lowerBound)
-        let octave = 7 * (keyboard.orientation == .rising ? white.width : white.height)
-        guard octave >= minimumSpacing else { return [] }
-        return keyboard.noteRange.filter { $0 % 12 == 0 }.map { note in
+        let key = isRising ? white.width : white.height
+        guard key > 0 else { return [] }
+        let needed = isRising ? octaveSpacing : key < thinKey ? octaveSpacingThinKeys : minimumSpacing
+        let step = max(1, Int((needed / (7 * key)).rounded(.up)))
+        return keyboard.noteRange.filter { $0 % 12 == 0 && (Int($0) / 12 - 5) % step == 0 }.compactMap { note in
             let key = keyboard.rect(for: note).offsetBy(dx: frame.minX, dy: frame.minY)
-            let position = switch keyboard.orientation {
-            case .rising: CGPoint(x: key.midX, y: key.maxY - octaveInset)
-            case .leftToRight: CGPoint(x: key.maxX - octaveInsetSideways, y: key.midY)
-            }
+            let isCut = isRising
+                ? key.midX - octaveHalfSize < frame.minX || key.midX + octaveHalfSize > frame.maxX
+                : key.midY - octaveHalfSize < frame.minY || key.midY + octaveHalfSize > frame.maxY
+            guard !isCut else { return nil }
+            let position = isRising
+                ? CGPoint(x: key.midX, y: key.maxY - octaveInset) : CGPoint(x: key.maxX - octaveInsetSideways, y: key.midY)
             return RollLabel(text: "C\(Int(note) / 12 - 1)", position: position)
         }
     }
 
-    /// The beat numbers of grid lines, `frame` being where the roll lies. Of two that are too close one
-    /// is left out: the beat of a bar and a beat, the earlier of two bars or two beats. Lines in seconds
-    /// have no number.
+    /// The beat numbers of grid lines, beside them; `frame` is where the roll lies. Of two that are too
+    /// close one is left out: the beat of a bar and a beat, the earlier of two bars or two beats. Lines in
+    /// seconds have no number.
     public static func beats(_ lines: [GridLine], _ layout: RollLayout, now: Double, in frame: CGRect) -> [RollLabel] {
-        let beats = lines.compactMap { line in line.beat.map { (number: $0, offset: layout.offset(of: line.time, now: now)) } }
+        let isRising = layout.orientation == .rising
+        let beats = lines.compactMap { line in
+            line.beat.map { (number: $0, offset: layout.offset(of: line.time, now: now) + (isRising ? -beatGapRising : beatGap)) }
+        }
+        .filter { isRising ? $0.offset >= halfHeight : $0.offset <= layout.size.width - halfWidth }
         var shown: [(number: Int, offset: CGFloat)] = []
         for beat in beats.reversed().filter({ $0.number == 1 }) + beats.reversed().filter({ $0.number != 1 })
         where shown.allSatisfy({ abs($0.offset - beat.offset) >= minimumSpacing }) {
             shown.append(beat)
         }
         return shown.sorted { $0.offset < $1.offset }.map { beat in
-            let position = switch layout.orientation {
-            case .rising: CGPoint(x: frame.minX + beatInset, y: frame.minY + beat.offset)
-            case .leftToRight: CGPoint(x: frame.minX + beat.offset, y: frame.minY + beatInsetSideways)
-            }
+            let position = isRising
+                ? CGPoint(x: frame.minX + beatInset, y: frame.minY + beat.offset)
+                : CGPoint(x: frame.minX + beat.offset, y: frame.minY + beatInsetSideways)
             return RollLabel(text: "\(beat.number)", position: position)
         }
     }

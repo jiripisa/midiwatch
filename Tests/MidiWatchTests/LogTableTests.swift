@@ -1,5 +1,6 @@
 import AppKit
 import MidiWatchCore
+import MidiWatchLayout
 import SwiftUI
 import Testing
 @testable import MidiWatch
@@ -16,7 +17,7 @@ struct LogTableTests {
 
     /// With the log of so many messages.
     private func open(_ count: Int) async throws -> NSScrollView {
-        try await add(count)
+        try await add(max(count, 1))
         rig.model.refresh()
         let panel = try #require(rig.panel())
         window.isReleasedWhenClosed = false
@@ -95,6 +96,21 @@ struct LogTableTests {
         close()
     }
 
+    @Test("Far above the end, what comes there is taken in when the end gets near")
+    func fitsLater() async throws {
+        let scroll = try await open(1000)
+        scrollUp(scroll, by: 2000)
+        let place = scroll.contentView.bounds.minY, height = try document(scroll).frame.height
+        try await add(100)
+        await settle()
+        let grown = Double(height) + 100 * LogColumns.rowHeight
+        let document = try document(scroll)
+        #expect(scroll.contentView.bounds.minY == place && document.stack.height == grown)
+        scrollUp(scroll, by: -1800)
+        #expect(Double(document.frame.height) == grown && !isAtEnd(scroll))
+        close()
+    }
+
     @Test("At the top an older page comes, and the rows in view stay")
     func older() async throws {
         let scroll = try await open(1000)
@@ -109,16 +125,157 @@ struct LogTableTests {
         close()
     }
 
-    @Test("Rows are as high as the table takes them for", arguments: [0, 4, 16, 17, 64, 78])
-    func rowHeight(bytes: Int) {
-        let message = MIDIMessage.sysEx([UInt8](repeating: 1, count: bytes))
+    private func document(_ scroll: NSScrollView) throws -> LogDocument { try #require(scroll.documentView as? LogDocument) }
+
+    private func rowElements(_ scroll: NSScrollView) throws -> [NSAccessibilityElement] {
+        (try document(scroll).accessibilityChildren() ?? []).compactMap { $0 as? NSAccessibilityElement }
+    }
+
+    private func spoken(_ element: NSAccessibilityElement) -> String { element.accessibilityValue() as? String ?? "" }
+
+    private func button(_ view: NSView, _ label: String) -> NSButton? {
+        if let button = view as? NSButton, button.accessibilityLabel() == label { return button }
+        return view.subviews.lazy.compactMap { button($0, label) }.first
+    }
+
+    private func sendSysEx() async throws {
+        _ = rig.capture.ring(portA)?.push(RawPacket(timestamp: mach_absolute_time(), wordCount: 2, words: (0x3006_7E7F, 0x0601_0203, 0, 0)))
+        try await add(1)
+        await settle()
+    }
+
+    @Test("A row that stays keeps what VoiceOver has of it while others come, following and scrolled up")
+    func keepsElements() async throws {
+        let scroll = try await open(1000)
+        let last = try #require(try rowElements(scroll).last)
+        let text = spoken(last), frame = last.accessibilityFrame()
+        #expect(text.contains("Channel 1, CC 1, "))
+        try await add(2)
+        await settle()
+        #expect(try rowElements(scroll).contains { $0 === last } && spoken(last) == text)
+        // It has moved up by two rows.
+        #expect(Double(last.accessibilityFrame().minY - frame.minY) == 2 * LogColumns.rowHeight)
+        scrollUp(scroll, by: 100)
+        await settle()
+        let other = try rowElements(scroll)[2]
+        let place = other.accessibilityFrame()
+        try await add(40)
+        await settle()
+        #expect(try rowElements(scroll)[2] === other && other.accessibilityFrame() == place)
+        close()
+    }
+
+    @Test("VoiceOver reads the rows in view from the top, where they are on the screen")
+    func elementFrames() async throws {
+        let scroll = try await open(1000)
+        let elements = try rowElements(scroll), view = NSAccessibility.screenRect(fromView: scroll, rect: scroll.bounds)
+        #expect(elements.count == 10 && elements.allSatisfy { $0.accessibilityRole() == .staticText })
+        #expect(elements.map { $0.accessibilityFrame().minY } == elements.map { $0.accessibilityFrame().minY }.sorted(by: >))
+        #expect(elements.allSatisfy { $0.accessibilityFrame().intersects(view) })
+        #expect(abs(elements[9].accessibilityFrame().minY - view.minY) < 1)
+        close()
+    }
+
+    @Test("A button that is there before an update works after it: Copy and the chevron")
+    func pressedButtons() async throws {
+        let scroll = try await open(0)
+        try await sendSysEx()
+        try await rig.deliver([(cc(99, 0), mach_absolute_time()), (cc(98, 123), mach_absolute_time()), (cc(6, 3), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        let copy = try #require(button(scroll, "Copy the SysEx message")), chevron = try #require(button(scroll, "Raw messages of NRPN 123"))
+        try await add(1)
+        await settle()
+        #expect(copy.window === window && chevron.window === window)
+        let height = try #require(scroll.documentView).frame.height
+        chevron.performClick(nil)
+        await settle()
+        #expect(Double(try document(scroll).frame.height) == Double(height) + 3 * LogColumns.rowHeight)
+        #expect(chevron.window === window && chevron.accessibilityValue() as? String == "Shown")
+        close()
+    }
+
+    @Test("While a button is pressed the rows stay under it, and its action comes; then the rows go on")
+    func heldRows() async throws {
+        let scroll = try await open(1000)
+        try await sendSysEx()
+        let copy = try #require(button(scroll, "Copy the SysEx message") as? LogButton)
+        let place = copy.convert(copy.bounds, to: nil), height = try #require(scroll.documentView).frame.height
+        copy.onHold(true)
+        try await add(40)
+        await settle()
+        #expect(copy.convert(copy.bounds, to: nil) == place && copy.window === window && scroll.documentView?.frame.height == height)
+        copy.onHold(false)
+        await settle()
+        #expect(scroll.documentView?.frame.height == height + 40 * LogColumns.rowHeight && isAtEnd(scroll))
+        close()
+    }
+
+    @Test("A press on a row takes effect though messages came while the button was down")
+    func press() async throws {
+        let scroll = try await open(0)
+        try await rig.deliver([(cc(99, 0), mach_absolute_time()), (cc(98, 123), mach_absolute_time()), (cc(6, 3), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        let chevron = try #require(button(scroll, "Raw messages of NRPN 123") as? LogButton), document = try document(scroll)
+        // As `mouseDown` does; tracking the mouse itself would end the run loop of the tests.
+        chevron.onHold(true)
+        try await add(3)
+        await settle()
+        #expect(document.stack.count == 2 && chevron.window === window)
+        chevron.performClick(nil)
+        chevron.onHold(false)
+        #expect(chevron.window === window && chevron.accessibilityValue() as? String == "Shown")
+        #expect(document.stack.count == 5 && document.stack.height == 8 * LogColumns.rowHeight)
+        close()
+    }
+
+    @Test("An opened row grows, what is above it stays, and it closes again")
+    func expand() async throws {
+        let scroll = try await open(0)
+        try await rig.deliver([(cc(99, 0), mach_absolute_time()), (cc(98, 123), mach_absolute_time()), (cc(6, 3), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        let document = try document(scroll), chevron = try #require(button(scroll, "Raw messages of NRPN 123"))
+        let place = chevron.frame
+        chevron.performClick(nil)
+        #expect(document.stack == RowStack(heights: [1, 4].map { $0 * LogColumns.rowHeight }) && chevron.frame == place)
+        #expect(try rowElements(scroll).map(spoken)[1].contains("CC 98"))
+        chevron.performClick(nil)
+        #expect(document.stack.height == 2 * LogColumns.rowHeight)
+        close()
+    }
+
+    @Test("Claimed rows above those in view go, and those in view stay")
+    func claims() async throws {
+        let scroll = try await open(300)
+        // 299 is the newest row: 300 to 302 are the select pair and a controller.
+        try await rig.deliver([(cc(99, 0), mach_absolute_time()), (cc(98, 1), mach_absolute_time())])
+        try await add(100)
+        await settle()
+        scrollUp(scroll, by: 50)
+        await settle()
+        let element = try #require(try rowElements(scroll).first), frame = element.accessibilityFrame()
+        try await rig.deliver([(cc(6, 3), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        #expect(try rowElements(scroll).first === element && element.accessibilityFrame() == frame)
+        let rows = try document(scroll).stack.count
+        #expect(rows == 200 + 102 - 2 + 1)
+        close()
+    }
+
+    @Test("A row is as high as what it shows", arguments: [0, 4, 14, 15, 62, 63, 78])
+    func rowHeight(bytes: Int) throws {
         var history = History()
-        history.append(message, at: 0)
+        history.append(.sysEx([UInt8](repeating: 1, count: bytes)), at: 0)
         history.append(.start, at: 0)
         for entry in history.entries(matching: Set(MessageKind.allCases), limit: 2, before: nil) {
-            let row = LogRow(entry: entry, raw: entry.id == 1 ? [entry, entry] : nil, showsGroup: true, date: { _ in .now }, toggle: {})
-            let height = Double(NSHostingView(rootView: row.frame(width: 380)).fittingSize.height)
-            #expect(height == LogRow.height(entry, rawCount: entry.id == 1 ? 2 : 0))
+            let raw = entry.id == 1 ? [entry, entry] : nil
+            let content = LogRowText(entry, raw: raw, showsGroup: true, date: { _ in .now })
+            let hex = content.hex.isEmpty ? 0 : Double(content.hex.count) * LogColumns.hexLineHeight + LogColumns.hexMargin
+            #expect(LogRowText.height(entry, rawCount: raw?.count ?? 0) == Double(content.lines.count) * LogColumns.rowHeight + hex)
+            #expect(content.lines.count == (raw == nil ? 1 : 3) && content.hex.isEmpty == (entry.id == 1))
         }
     }
 }

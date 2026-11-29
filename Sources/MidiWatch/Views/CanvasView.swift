@@ -153,10 +153,13 @@ private struct HiddenStrip: View {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                LampView(isLit: panel.isActive)
-                Text(panel.name)
-                    .fontWeight(.semibold)
-                    .lineLimit(1)
+                Group {
+                    LampView(isLit: panel.isActive)
+                    Text(panel.name)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                }
+                .opacity(panel.isOnline ? 1 : Theme.dimmedOpacity)
                 Spacer(minLength: 0)
                 PanelStatusView(panel: panel, isCompact: true)
             }
@@ -164,7 +167,6 @@ private struct HiddenStrip: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Theme.panel.color, in: .rect(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.panelEdge.color))
-            .opacity(panel.isOnline ? 1 : 0.5)
             .contentShape(.rect)
         }
         .buttonStyle(.plain)

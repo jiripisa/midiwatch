@@ -136,22 +136,6 @@ struct PanelPictures {
         try picture(wide, "lost")
     }
 
-    @Test("log rows")
-    func logRows() async throws {
-        let rig = rig()
-        try await rig.send(cc(99, 0), cc(98, 123), cc(6, 3), cc(74, 5), to: portB)
-        let entries = rig.model.log(portB, limit: 9).reversed().map(\.self)
-        let rows = VStack(spacing: 0) {
-            ForEach(entries) { entry in
-                LogRow(
-                    entry: entry, raw: entry.rawIDs.isEmpty ? nil : rig.model.logEntries(portB, ids: entry.rawIDs), showsGroup: true,
-                    date: { rig.model.date(of: $0) }, toggle: {}
-                )
-            }
-        }
-        try Pictures.write(rows.background(Theme.panel.color), rig, "panel-log-rows", width: 420)
-    }
-
     @Test("window")
     func window() async throws {
         let rig = Rig(sources: [source(portA, "Hapax"), source(portB, "TEO-5"), source(PortID(rawValue: 3), "Faderfox PC12")],

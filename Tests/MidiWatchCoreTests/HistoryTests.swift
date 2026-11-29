@@ -49,6 +49,22 @@ struct HistoryTests {
         #expect(h.count == 1)
     }
 
+    @Test("as of an entry, what later ones claimed is still there")
+    func entriesAsOf() {
+        var h = History()
+        for n in 0..<6 { h.append(cc(UInt8(n)), at: 0) }
+        h.compose(param(1), onto: 3, claiming: [1, 2])
+        h.compose(param(1), onto: 5, claiming: [3, 0])
+        func ids(_ asOf: Int?) -> [Int] {
+            h.entries(matching: all, limit: 9, before: asOf.map { $0 + 1 }, asOf: asOf).map(\.id)
+        }
+        #expect(ids(nil) == [5, 4])
+        #expect(ids(5) == [5, 4])
+        #expect(ids(4) == [4, 3, 0])
+        #expect(ids(3) == [3, 0])
+        #expect(ids(2) == [2, 1, 0])
+    }
+
     @Test("a page can end above an entry")
     func entriesAfter() {
         var h = History()

@@ -78,8 +78,9 @@ private struct KnobCell: View, Equatable {
     var body: some View {
         VStack(spacing: 2) {
             VStack(spacing: 2) {
-                KnobDial(fraction: value.normalized, color: Theme.channel(knob.channel).color)
-                    .frame(width: 62, height: 62)
+                // What turns is over a place of a fixed size, see `stablePlace`.
+                Color.clear.frame(width: 62, height: 62)
+                    .overlay { KnobDial(fraction: value.normalized, color: Theme.channel(knob.channel).color) }
                 if showsChannel {
                     Text(channel)
                         .font(.caption.weight(.semibold))
@@ -87,9 +88,15 @@ private struct KnobCell: View, Equatable {
                 }
                 Text(Formatting.control(knob.control))
                     .font(.callout.weight(.semibold))
-                Text(Formatting.value(value))
+                Text("0")
                     .font(.title2.weight(.bold))
-                    .monospacedDigit()
+                    .hidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay {
+                        Text(Formatting.value(value))
+                            .font(.title2.weight(.bold))
+                            .monospacedDigit()
+                    }
             }
             .lineLimit(1)
             .minimumScaleFactor(0.5)

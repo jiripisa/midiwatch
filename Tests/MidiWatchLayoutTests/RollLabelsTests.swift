@@ -51,11 +51,30 @@ struct RollLabelsTests {
         #expect(RollLabels.octaves(keyboard, in: frame).map(\.position) == [CGPoint(x: 48, y: 135), CGPoint(x: 48, y: 65)])
     }
 
-    @Test("octaves too narrow for a name have none")
-    func crampedOctaves() {
-        let frame = CGRect(x: 0, y: 0, width: 150, height: 60)
-        let keyboard = KeyboardLayout(range: 0...127, size: frame.size, orientation: .rising)
-        #expect(RollLabels.octaves(keyboard, in: frame).isEmpty)
+    private func octaves(_ range: ClosedRange<UInt8>, _ length: CGFloat, _ orientation: RollOrientation) -> [String] {
+        let size = orientation == .rising ? CGSize(width: length, height: 60) : CGSize(width: 72, height: length)
+        let keyboard = KeyboardLayout(range: range, size: size, orientation: orientation)
+        return RollLabels.octaves(keyboard, in: CGRect(origin: .zero, size: size)).map(\.text)
+    }
+
+    @Test("crowded names are thinned evenly, C4 stays")
+    func thinnedOctaves() {
+        // 88 keys, 260 pt high: an octave is 35 pt, a key 5 pt.
+        #expect(octaves(21...108, 260, .leftToRight) == ["C2", "C4", "C6"])
+        #expect(octaves(0...127, 260, .leftToRight) == ["C0", "C2", "C4", "C6", "C8"])
+        #expect(octaves(48...71, 260, .leftToRight) == ["C3", "C4"])
+        #expect(octaves(36...83, 260, .leftToRight) == ["C2", "C3", "C4", "C5"], "keys of 9 pt")
+        #expect(octaves(0...127, 396, .rising) == ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"], "the lowest key is at the edge")
+        #expect(octaves(0...127, 150, .rising) == ["C0", "C2", "C4", "C6", "C8"])
+        #expect(octaves(60...71, 100, .rising) == ["C4"])
+        #expect(octaves(60...71, 0, .rising) == [])
+    }
+
+    @Test("a name that the edge would cut is left out")
+    func cutOctaves() {
+        // C8 is the highest of 88 keys, a key of 3 pt.
+        #expect(octaves(21...108, 150, .leftToRight).last != "C8")
+        #expect(octaves(48...71, 260, .leftToRight).first == "C3")
     }
 
     private func layout(_ orientation: RollOrientation) -> RollLayout {
@@ -69,21 +88,30 @@ struct RollLabelsTests {
         #expect(layout(.leftToRight).offset(of: 10, now: 20) == 0)
     }
 
-    @Test("beat numbers lie on their lines")
+    @Test("beat numbers lie beside their lines, rising above them, left to right at their right")
     func beats() {
-        let lines = [GridLine(time: 10, strength: 1, beat: 1), GridLine(time: 15, strength: 0.4, beat: 2)]
+        let lines = [GridLine(time: 12, strength: 1, beat: 1), GridLine(time: 15, strength: 0.4, beat: 2)]
         let roll = CGRect(x: 50, y: 7, width: 100, height: 100)
         let rising = RollLabels.beats(lines, layout(.rising), now: 20, in: roll)
         #expect(rising.map(\.text) == ["1", "2"])
-        #expect(rising.map(\.position) == [CGPoint(x: 60, y: 7), CGPoint(x: 60, y: 57)])
+        #expect(rising.map(\.position) == [CGPoint(x: 60, y: 18), CGPoint(x: 60, y: 48)])
         let sideways = RollLabels.beats(lines, layout(.leftToRight), now: 20, in: roll)
-        #expect(sideways.map(\.position) == [CGPoint(x: 50, y: 15), CGPoint(x: 100, y: 15)])
+        #expect(sideways.map(\.position) == [CGPoint(x: 77, y: 15), CGPoint(x: 107, y: 15)])
+    }
+
+    @Test("a number without room beside its line is left out")
+    func beatsAtTheEdge() {
+        let lines = [GridLine(time: 11, strength: 1, beat: 1), GridLine(time: 19.5, strength: 1, beat: 3)]
+        let roll = CGRect(x: 0, y: 0, width: 100, height: 100)
+        // 10 points from the top: too close. And 5 points from the right edge.
+        #expect(RollLabels.beats(lines, layout(.rising), now: 20, in: roll).map(\.text) == ["3"])
+        #expect(RollLabels.beats(lines, layout(.leftToRight), now: 20, in: roll).map(\.text) == ["1"])
     }
 
     private func labels(_ times: [(time: Double, beat: Int)]) -> [String] {
         let lines = times.map { GridLine(time: $0.time, strength: $0.beat == 1 ? 1 : 0.4, beat: $0.beat) }
         return RollLabels.beats(lines, layout(.leftToRight), now: 20, in: CGRect(x: 0, y: 0, width: 100, height: 100))
-            .map { "\($0.text) at \(Int($0.position.x))" }
+            .map { "\($0.text) at \(Int($0.position.x - RollLabels.beatGap))" }
     }
 
     /// 10 points per second, from x 0 at 10 s.
@@ -97,7 +125,7 @@ struct RollLabelsTests {
         #expect(beats(every: 0.5) == ["1 at 0", "1 at 20", "1 at 40"])
         // The bars are 12 points apart: the last one, and the one before the last but one.
         #expect(beats(every: 0.3) == ["1 at 0", "1 at 24"])
-        #expect(beats(every: 2).count == 5 + 4)
+        #expect(beats(every: 2) == ["1 at 0", "2 at 20", "3 at 40", "4 at 60", "1 at 80"])
     }
 
     @Test("the beat before a Start gives way to the bar after it, the other numbers stay")
