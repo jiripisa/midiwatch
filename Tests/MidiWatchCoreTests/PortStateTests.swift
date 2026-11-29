@@ -1,0 +1,426 @@
+import Testing
+@testable import MidiWatchCore
+
+@Suite("PortState")
+struct PortStateTests {
+
+    private func packet(_ w0: UInt32, _ w1: UInt32 = 0, count: UInt8 = 1) -> RawPacket {
+        RawPacket(timestamp: 0, wordCount: count, words: (w0, w1, 0, 0))
+    }
+
+    /// MIDI 1.0 channel voice message in a type 2 packet.
+    private func midi1(_ status: UInt32, group: UInt32 = 0, channel: UInt32 = 0, _ d1: UInt32, _ d2: UInt32 = 0) -> RawPacket {
+        packet(0x2000_0000 | group << 24 | status << 20 | channel << 16 | d1 << 8 | d2)
+    }
+
+    private func cc(_ number: UInt32, _ value: UInt32, group: UInt32 = 0, channel: UInt32 = 0) -> RawPacket {
+        midi1(0xB, group: group, channel: channel, number, value)
+    }
+
+    private func noteOn(_ note: UInt32, channel: UInt32 = 0) -> RawPacket { midi1(0x9, channel: channel, note, 100) }
+    private func noteOff(_ note: UInt32, channel: UInt32 = 0) -> RawPacket { midi1(0x8, channel: channel, note, 0) }
+
+    private func key(_ channel: UInt8, group: UInt8 = 0) -> ChannelKey { ChannelKey(group: group, channel: channel) }
+
+    private func entries(_ s: PortState) -> [LogEntry] {
+        s.history.entries(matching: Set(MessageKind.allCases), limit: 1000, before: nil)
+    }
+
+    // MARK: Brief
+
+    @Test("A CC creates a knob")
+    func ccCreatesKnob() throws {
+        var s = PortState()
+        s.apply(cc(74, 90), seconds: 1)
+        let knobs = try #require(s.channels[key(0)]).knobs
+        #expect(knobs.count == 1)
+        #expect(knobs[0].key == KnobKey(channel: key(0), control: .cc(74)))
+        #expect(knobs[0].value == ControlValue(raw: 90, bits: 7))
+        #expect(knobs[0].lastMoved == 1)
+    }
+
+    @Test("The same CC on two channels gives two knobs")
+    func sameCCTwoChannels() {
+        var s = PortState()
+        s.apply(cc(74, 10, channel: 0), seconds: 1)
+        s.apply(cc(74, 20, channel: 1), seconds: 2)
+        #expect(s.channels.count == 2)
+        #expect(s.channels[key(0)]?.knobs.first?.value.raw == 10)
+        #expect(s.channels[key(1)]?.knobs.first?.value.raw == 20)
+    }
+
+    @Test("group distinguishes channels")
+    func groupDistinguishes() {
+        var s = PortState()
+        s.apply(cc(74, 10, group: 0), seconds: 1)
+        s.apply(cc(74, 20, group: 1), seconds: 2)
+        #expect(s.channels.count == 2)
+        #expect(s.channels[key(0, group: 1)]?.knobs.first?.value.raw == 20)
+    }
+
+    @Test("An NRPN makes one knob and none for 99, 98, 6 and 38")
+    func nrpnOneKnob() throws {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1.001)
+        s.apply(cc(6, 3), seconds: 1.002)
+        s.apply(cc(38, 4), seconds: 1.003)
+        let knobs = try #require(s.channels[key(0)]).knobs
+        #expect(knobs.count == 1)
+        #expect(knobs[0].key.control == .parameter(.nrpn(1 * 128 + 2)))
+        #expect(knobs[0].value == ControlValue(raw: 3 << 7 | 4, bits: 14))
+    }
+
+    @Test("Data entry without a selection is an ordinary CC knob")
+    func dataEntryWithoutSelection() throws {
+        var s = PortState()
+        s.apply(cc(6, 5), seconds: 1)
+        let knobs = try #require(s.channels[key(0)]).knobs
+        #expect(knobs.map(\.key.control) == [.cc(6)])
+    }
+
+    @Test("Knobs are sorted: CC by number, then NRPN, then RPN")
+    func knobsSorted() throws {
+        var s = PortState()
+        s.apply(cc(101, 0), seconds: 1)
+        s.apply(cc(100, 5), seconds: 1)
+        s.apply(cc(6, 1), seconds: 1)      // RPN 5
+        s.apply(cc(99, 0), seconds: 2)
+        s.apply(cc(98, 9), seconds: 2)
+        s.apply(cc(6, 1), seconds: 2)      // NRPN 9
+        s.apply(cc(99, 0), seconds: 3)
+        s.apply(cc(98, 3), seconds: 3)
+        s.apply(cc(6, 1), seconds: 3)      // NRPN 3
+        s.apply(cc(74, 1), seconds: 4)
+        s.apply(cc(7, 1), seconds: 5)
+        let controls = try #require(s.channels[key(0)]).knobs.map(\.key.control)
+        #expect(controls == [.cc(7), .cc(74), .parameter(.nrpn(3)), .parameter(.nrpn(9)), .parameter(.rpn(5))])
+    }
+
+    @Test("CC 120 and 123 end the channel's notes only and are still knobs")
+    func allNotesOff() throws {
+        for number: UInt32 in [120, 123] {
+            var s = PortState()
+            s.apply(noteOn(60, channel: 0), seconds: 1)
+            s.apply(noteOn(62, channel: 1), seconds: 1)
+            s.apply(cc(number, 0, channel: 0), seconds: 2)
+            #expect(s.notes.sounding(key(0)).isEmpty)
+            #expect(s.notes.sounding(key(1)).count == 1)
+            let ended = s.notes.spans(in: 0...10, channel: key(0))
+            #expect(ended.first?.end == 2)
+            #expect(try #require(s.channels[key(0)]).knobs.map(\.key.control) == [.cc(UInt8(number))])
+        }
+    }
+
+    @Test("CC 64 does not affect notes, CC 121 and program change reset nothing")
+    func sustainDoesNotAffectNotes() throws {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(cc(64, 127), seconds: 2)
+        s.apply(cc(64, 0), seconds: 3)
+        s.apply(cc(121, 0), seconds: 4)
+        s.apply(cc(74, 50), seconds: 4.5)
+        s.apply(midi1(0xC, 5), seconds: 5)
+        #expect(s.notes.sounding(key(0)).count == 1)
+        let ch = try #require(s.channels[key(0)])
+        #expect(ch.knobs.map(\.key.control) == [.cc(64), .cc(74), .cc(121)])
+        #expect(ch.knobs.first { $0.key.control == .cc(74) }?.value.raw == 50)
+        #expect(ch.program == 5)
+    }
+
+    @Test("Active Sensing leaves the state empty")
+    func activeSensing() {
+        var s = PortState()
+        s.apply(packet(0x10FE_0000), seconds: 1)
+        #expect(s.channels.isEmpty)
+        #expect(s.seenKinds.isEmpty)
+        #expect(s.history.count == 0)
+    }
+
+    @Test("Utility messages change nothing")
+    func utility() {
+        var s = PortState()
+        s.apply(packet(0x0000_0000), seconds: 1)
+        s.apply(packet(0x0020_0000), seconds: 1)
+        #expect(s.channels.isEmpty)
+        #expect(s.seenKinds.isEmpty)
+        #expect(s.history.count == 0)
+    }
+
+    @Test("Notes are pruned together with the history, every 1,024 stored messages")
+    func notesPruned() {
+        var s = PortState(history: History(maxMessages: 100))
+        for i in 0..<1000 {
+            let t = Double(i)
+            s.apply(noteOn(60), seconds: t)
+            s.apply(noteOff(60), seconds: t + 0.5)
+        }
+        // 2,000 messages stored; the last prune ran at 1,024, the history then began near t = 462.
+        let early = s.notes.spans(in: 0...100)
+        #expect(early.isEmpty)
+        let late = s.notes.spans(in: 0...2000)
+        #expect(late.count > 400 && late.count < 1000)
+    }
+
+    @Test("Notes are not pruned per message")
+    func notesNotPrunedPerMessage() {
+        var s = PortState(history: History(maxMessages: 10))
+        for i in 0..<100 {
+            s.apply(noteOn(60), seconds: Double(i))
+            s.apply(noteOff(60), seconds: Double(i) + 0.5)
+        }
+        #expect(s.notes.spans(in: 0...1000).count == 100)
+    }
+
+    // MARK: Decisions
+
+    @Test("Clock updates the clock and seenKinds only")
+    func clockOnly() {
+        var s = PortState()
+        for i in 0..<30 { s.apply(packet(0x10F8_0000), seconds: 1 + Double(i) * 0.02) }
+        #expect(s.seenKinds == [.clock: 1.58])
+        #expect(s.channels.isEmpty)
+        #expect(s.history.count == 0)
+        #expect(s.clock.bpm(now: 1.58) != nil)
+    }
+
+    @Test("Transport updates the clock, the history and seenKinds")
+    func transport() {
+        var s = PortState()
+        s.apply(packet(0x10FA_0000), seconds: 1)
+        #expect(s.clock.transport == .playing)
+        s.apply(packet(0x10FB_0000), seconds: 2)
+        s.apply(packet(0x10FC_0000), seconds: 3)
+        #expect(s.clock.transport == .stopped)
+        s.apply(packet(0x10F2_0000 | 5 << 8 | 1), seconds: 4)
+        #expect(s.clock.position != nil)
+        #expect(s.seenKinds[.transport] == 4)
+        #expect(entries(s).map(\.message) == [.songPosition(133), .stop, .continuePlay, .start])
+    }
+
+    @Test("seenKinds holds the time of the last message of each kind")
+    func seenKinds() {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(noteOn(61), seconds: 2)
+        s.apply(cc(1, 1), seconds: 3)
+        s.apply(midi1(0xE, 0, 0x40), seconds: 4)
+        s.apply(midi1(0xD, 5), seconds: 5)
+        s.apply(midi1(0xA, 60, 5), seconds: 6)
+        s.apply(midi1(0xC, 5), seconds: 7)
+        s.apply(packet(0x5000_0000, count: 1), seconds: 8)
+        #expect(s.seenKinds == [.notes: 2, .controllers: 3, .pitchBend: 4, .aftertouch: 6, .program: 7, .other: 8])
+    }
+
+    @Test("Channel activity is updated by any channel message; lastMoved also for an unchanged value")
+    func activityAndLastMoved() throws {
+        var s = PortState()
+        s.apply(cc(74, 5), seconds: 1)
+        s.apply(cc(74, 5), seconds: 2)
+        s.apply(noteOn(60), seconds: 3)
+        var ch = try #require(s.channels[key(0)])
+        #expect(ch.knobs[0].lastMoved == 2)
+        #expect(ch.lastActivity == 3)
+        s.apply(midi1(0xE, 1, 2), seconds: 4)
+        ch = try #require(s.channels[key(0)])
+        #expect(ch.lastActivity == 4)
+        #expect(ch.knobs[0].lastMoved == 2)
+        #expect(ch.pitchBend == ControlValue(raw: 2 << 7 | 1, bits: 14))
+    }
+
+    @Test("Pressure, poly pressure and program are stored; poly pressure leaves at note off")
+    func pressures() throws {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(midi1(0xA, 60, 33), seconds: 2)
+        s.apply(midi1(0xA, 62, 44), seconds: 2)
+        s.apply(midi1(0xD, 12), seconds: 3)
+        s.apply(midi1(0xC, 7), seconds: 3)
+        var ch = try #require(s.channels[key(0)])
+        #expect(ch.polyPressure[60]?.raw == 33)
+        #expect(ch.polyPressure[62]?.raw == 44)
+        #expect(ch.pressure?.raw == 12)
+        #expect(ch.program == 7)
+        s.apply(noteOff(60), seconds: 4)
+        ch = try #require(s.channels[key(0)])
+        #expect(ch.polyPressure[60] == nil)
+        #expect(ch.polyPressure[62]?.raw == 44)
+    }
+
+    @Test("endAllNotes ends sounding notes at that time and clears poly pressure")
+    func endAllNotes() throws {
+        var s = PortState()
+        s.apply(noteOn(60, channel: 0), seconds: 1)
+        s.apply(noteOn(61, channel: 3), seconds: 1)
+        s.apply(midi1(0xA, 60, 33), seconds: 2)
+        s.apply(midi1(0xA, 61, 33, ), seconds: 2)
+        s.endAllNotes(at: 5)
+        #expect(s.notes.sounding().isEmpty)
+        #expect(s.notes.spans(in: 0...10).map(\.end) == [5, 5])
+        #expect(try #require(s.channels[key(0)]).polyPressure.isEmpty)
+    }
+
+    @Test("lost is a settable counter")
+    func lost() {
+        var s = PortState()
+        #expect(s.lost == 0)
+        s.lost = 3
+        #expect(s.lost == 3)
+    }
+
+    @Test("A SysEx is stored when complete, not per fragment")
+    func sysEx() {
+        var s = PortState()
+        // start with 0x01 0x02, then end with 0x03
+        s.apply(packet(0x3012_0000 | 1 << 8 | 2, 0), seconds: 1)
+        #expect(s.history.count == 0)
+        #expect(s.seenKinds[.sysEx] == nil)
+        s.apply(packet(0x3031_0000 | 3 << 8, 0), seconds: 2)
+        #expect(s.seenKinds[.sysEx] == 2)
+        #expect(entries(s).map(\.message) == [.sysEx([1, 2, 3])])
+        #expect(entries(s).first?.time == 2)
+        #expect(s.channels.isEmpty)
+    }
+
+    // MARK: Parameters and history composition
+
+    @Test("Raw parameter CCs are stored and composed into one line claiming the selects")
+    func composedHistory() throws {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1.001)
+        s.apply(cc(6, 3), seconds: 1.002)
+        let top = entries(s)
+        #expect(top.count == 1)
+        let line = try #require(top.first)
+        #expect(line.message == .parameter(key(0), .nrpn(130), ControlValue(raw: 3 << 7, bits: 14)))
+        #expect(line.raw == .controller(key(0), number: 6, ControlValue(raw: 3, bits: 7)))
+        #expect(line.rawIDs == [0, 1, 2])
+        #expect(line.id == 2)
+    }
+
+    @Test("A 38 right after a 6 of the same parameter takes over the earlier composed line")
+    func sixThenThirtyEight() throws {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(6, 3), seconds: 1.002)
+        s.apply(cc(38, 4), seconds: 1.008)
+        let top = entries(s)
+        #expect(top.count == 1)
+        let line = try #require(top.first)
+        #expect(line.message == .parameter(key(0), .nrpn(130), ControlValue(raw: 3 << 7 | 4, bits: 14)))
+        #expect(line.rawIDs == [0, 1, 2, 3])
+    }
+
+    @Test("A 38 more than 10 ms after the 6 is a separate line")
+    func sixThenLateThirtyEight() {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(6, 3), seconds: 1.002)
+        s.apply(cc(38, 4), seconds: 1.5)
+        #expect(entries(s).count == 2)
+    }
+
+    @Test("Another message on the channel between 6 and 38 keeps them apart")
+    func sixThenOtherThenThirtyEight() {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(6, 3), seconds: 1.002)
+        s.apply(cc(74, 1), seconds: 1.003)
+        s.apply(cc(38, 4), seconds: 1.004)
+        #expect(entries(s).count == 3)
+    }
+
+    @Test("A message on another channel between 6 and 38 does not separate them")
+    func otherChannelBetween() {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(6, 3), seconds: 1.002)
+        s.apply(cc(74, 1, channel: 1), seconds: 1.003)
+        s.apply(cc(38, 4), seconds: 1.004)
+        #expect(entries(s).count == 2)
+    }
+
+    @Test("A 6 and 38 of different parameters are not joined")
+    func differentParameters() {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(6, 3), seconds: 1.002)
+        s.apply(cc(99, 1), seconds: 1.003)
+        s.apply(cc(98, 3), seconds: 1.004)
+        s.apply(cc(38, 4), seconds: 1.005)
+        #expect(entries(s).count == 2)
+    }
+
+    @Test("Selects are claimed once; a second data entry is its own line")
+    func selectsClaimedOnce() throws {
+        var s = PortState()
+        s.apply(cc(101, 0), seconds: 1)
+        s.apply(cc(100, 0), seconds: 1)
+        s.apply(cc(6, 2), seconds: 1)
+        s.apply(cc(74, 0), seconds: 2)
+        s.apply(cc(6, 12), seconds: 3)
+        let top = entries(s)   // newest first
+        #expect(top.count == 3)
+        #expect(top[0].rawIDs == [4])
+        #expect(top[0].message == .parameter(key(0), .rpn(0), ControlValue(raw: 12 << 7, bits: 14)))
+        #expect(top[1].message == .controller(key(0), number: 74, ControlValue(raw: 0, bits: 7)))
+        #expect(top[2].rawIDs == [0, 1, 2])
+    }
+
+    @Test("96 and 97 compose alone, claiming unclaimed selects")
+    func incrementDecrement() throws {
+        var s = PortState()
+        s.apply(cc(99, 0), seconds: 1)
+        s.apply(cc(98, 5), seconds: 1)
+        s.apply(cc(96, 0), seconds: 2)
+        s.apply(cc(97, 0), seconds: 3)
+        let top = entries(s)
+        #expect(top.count == 2)
+        #expect(top[0].message == .parameter(key(0), .nrpn(5), ControlValue(raw: 0, bits: 14)))
+        #expect(top[0].rawIDs == [3])
+        #expect(top[1].message == .parameter(key(0), .nrpn(5), ControlValue(raw: 1, bits: 14)))
+        #expect(top[1].rawIDs == [0, 1, 2])
+    }
+
+    @Test("An ordinary CC is never composed")
+    func ordinaryCCNotComposed() {
+        var s = PortState()
+        s.apply(cc(74, 1), seconds: 1)
+        let line = entries(s).first
+        #expect(line?.rawIDs == [])
+        #expect(line?.message == line?.raw)
+    }
+
+    @Test("Selects of two channels are claimed separately")
+    func selectsPerChannel() {
+        var s = PortState()
+        s.apply(cc(99, 0, channel: 0), seconds: 1)
+        s.apply(cc(98, 1, channel: 0), seconds: 1)
+        s.apply(cc(99, 0, channel: 1), seconds: 1)
+        s.apply(cc(98, 2, channel: 1), seconds: 1)
+        s.apply(cc(6, 1, channel: 1), seconds: 2)
+        s.apply(cc(6, 1, channel: 0), seconds: 3)
+        let top = entries(s)
+        #expect(top.map(\.rawIDs) == [[0, 1, 5], [2, 3, 4]])
+    }
+
+    @Test("MIDI 2.0 parameter messages make a knob and are stored as they are")
+    func midi2Parameter() throws {
+        var s = PortState()
+        // type 4, opcode 3 (assignable controller), bank 1, index 2, 32-bit value
+        s.apply(packet(0x4030_0102, 0xABCD_0000, count: 2), seconds: 1)
+        let ch = try #require(s.channels[key(0)])
+        #expect(ch.knobs.map(\.key.control) == [.parameter(.nrpn(130))])
+        #expect(ch.knobs[0].value == ControlValue(raw: 0xABCD_0000, bits: 32))
+        let line = try #require(entries(s).first)
+        #expect(line.message == line.raw)
+        #expect(line.rawIDs == [])
+        #expect(s.seenKinds[.controllers] == 1)
+    }
+}
