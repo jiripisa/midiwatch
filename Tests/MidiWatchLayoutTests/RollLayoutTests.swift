@@ -1,0 +1,177 @@
+import CoreGraphics
+import Testing
+import MidiWatchCore
+@testable import MidiWatchLayout
+
+@Suite("RollLayout")
+struct RollLayoutTests {
+
+    private let ch0 = ChannelKey(group: 0, channel: 0)
+    private let ch1 = ChannelKey(group: 0, channel: 1)
+
+    /// 70 wide (7 white keys of 10), 100 tall, 10 seconds: 10 points per second.
+    private func rising(window: Double = 10) -> RollLayout {
+        RollLayout(range: 60...71, size: CGSize(width: 70, height: 100), orientation: .rising, window: window)
+    }
+
+    private func sideways(window: Double = 10) -> RollLayout {
+        RollLayout(range: 60...71, size: CGSize(width: 100, height: 70), orientation: .leftToRight, window: window)
+    }
+
+    @Test("the window is clamped to 2...32 seconds")
+    func windowClamp() {
+        #expect(rising(window: 0.5).window == 2)
+        #expect(rising(window: 8).window == 8)
+        #expect(rising(window: 100).window == 32)
+    }
+
+    @Test("rising: a held note touches the keys and has no end")
+    func risingHeld() {
+        let span = NoteSpan(note: 60, channel: ch0, velocity: 0.5, start: 7, end: nil)
+        let t = rising().trails(spans: [span], now: 10)
+        #expect(t.count == 1)
+        // Three seconds old: 30 points, from the bottom edge (the keys) upward.
+        #expect(t[0].rect == CGRect(x: 0, y: 70, width: 10, height: 30))
+        #expect(t[0].channel == ch0)
+        #expect(t[0].note == 60)
+        #expect(t[0].isHeld)
+    }
+
+    @Test("rising: a finished note has detached from the keys by the time since its note off")
+    func risingFinished() {
+        let span = NoteSpan(note: 62, channel: ch0, velocity: 1, start: 4, end: 7)
+        let t = rising().trails(spans: [span], now: 10)
+        // Far end 6 s old (60 points), near end 3 s old (30 points): y 40...70.
+        #expect(t[0].rect == CGRect(x: 10, y: 40, width: 10, height: 30))
+        #expect(!t[0].isHeld)
+    }
+
+    @Test("rising: trail length is proportional to the gate")
+    func gateProportional() {
+        let a = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 1, end: 2)
+        let b = NoteSpan(note: 62, channel: ch0, velocity: 1, start: 1, end: 3)
+        let t = rising().trails(spans: [a, b], now: 5)
+        #expect(t[0].rect.height == 10)
+        #expect(t[1].rect.height == 20)
+    }
+
+    @Test("left to right: now is at the right edge, older to the left, pitch aligned with the key rects")
+    func sidewaysGeometry() {
+        let layout = sideways()
+        let held = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 7, end: nil)
+        let done = NoteSpan(note: 71, channel: ch0, velocity: 1, start: 4, end: 7)
+        let t = layout.trails(spans: [held, done], now: 10)
+        #expect(t[0].rect == CGRect(x: 70, y: 60, width: 30, height: 10))
+        #expect(t[1].rect == CGRect(x: 40, y: 0, width: 30, height: 10))
+        let keys = KeyboardLayout(range: 60...71, size: CGSize(width: 100, height: 70), orientation: .leftToRight)
+        #expect(t[0].rect.minY == keys.rect(for: 60).minY)
+        #expect(t[0].rect.height == keys.rect(for: 60).height)
+    }
+
+    @Test("lanes follow the key's own extent, black keys narrower")
+    func lanes() {
+        let span = NoteSpan(note: 61, channel: ch0, velocity: 1, start: 9, end: nil)
+        let t = rising().trails(spans: [span], now: 10)
+        #expect(t[0].rect == CGRect(x: 7, y: 90, width: 6, height: 10))
+    }
+
+    @Test("output order draws black keys after white keys")
+    func order() {
+        let black = NoteSpan(note: 61, channel: ch0, velocity: 1, start: 9, end: nil)
+        let white = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 9, end: nil)
+        let t = rising().trails(spans: [black, white], now: 10)
+        #expect(t.map(\.note) == [60, 61])
+    }
+
+    @Test("brightness is the velocity with a floor of 0.2")
+    func brightness() {
+        let spans = [
+            NoteSpan(note: 60, channel: ch0, velocity: 0.8, start: 9, end: nil),
+            NoteSpan(note: 62, channel: ch0, velocity: 0.05, start: 9, end: nil),
+            NoteSpan(note: 64, channel: ch0, velocity: 1.5, start: 9, end: nil),
+        ]
+        let t = rising().trails(spans: spans, now: 10)
+        #expect(t.map(\.brightness) == [0.8, 0.2, 1.0])
+    }
+
+    @Test("trails are clipped to the roll area")
+    func clipping() {
+        let span = NoteSpan(note: 60, channel: ch0, velocity: 1, start: -5, end: nil)
+        let t = rising().trails(spans: [span], now: 10)
+        #expect(t[0].rect == CGRect(x: 0, y: 0, width: 10, height: 100))
+        let side = sideways().trails(spans: [span], now: 10)
+        #expect(side[0].rect == CGRect(x: 0, y: 60, width: 100, height: 10))
+    }
+
+    @Test("trails entirely outside the window or the range are omitted")
+    func omitted() {
+        let old = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 0, end: 1)
+        let off = NoteSpan(note: 30, channel: ch0, velocity: 1, start: 9, end: nil)
+        let ok = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 0, end: 2)
+        #expect(rising().trails(spans: [old, off], now: 11.5).isEmpty)
+        #expect(rising().trails(spans: [ok], now: 11.5).count == 1)
+    }
+
+    @Test("a trail is at least 2 points long")
+    func minimumLength() {
+        let blip = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 9, end: 9.01)
+        let t = rising().trails(spans: [blip], now: 10)
+        #expect(t[0].rect.height == 2)
+        #expect(abs(t[0].rect.maxY - 90.1) < 1e-9)  // the near end stays where the note off put it
+        let zero = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 10, end: nil)
+        #expect(rising().trails(spans: [zero], now: 10)[0].rect == CGRect(x: 0, y: 98, width: 10, height: 2))
+    }
+
+    @Test("channels sounding together on one note share the lane side by side")
+    func sharedLane() {
+        let a = NoteSpan(note: 60, channel: ch1, velocity: 1, start: 6, end: 9)
+        let b = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 7, end: nil)
+        let t = rising().trails(spans: [a, b], now: 10)
+        #expect(t[0].channel == ch1)
+        #expect(t[0].rect.minX == 5 && t[0].rect.width == 5)
+        #expect(t[1].channel == ch0)
+        #expect(t[1].rect.minX == 0 && t[1].rect.width == 5)
+    }
+
+    @Test("channels that do not overlap in time take the full lane, as do repeated notes on one channel")
+    func fullLane() {
+        let a = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 1, end: 2)
+        let b = NoteSpan(note: 60, channel: ch1, velocity: 1, start: 3, end: 4)
+        let c = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 3.5, end: 5)
+        let t = rising().trails(spans: [a, b], now: 6)
+        #expect(t.allSatisfy { $0.rect.width == 10 })
+        let same = rising().trails(spans: [b, c], now: 6)
+        #expect(same[0].rect.width == 5 && same[1].rect.width == 5)
+        let own = rising().trails(spans: [a, c], now: 6)
+        #expect(own.allSatisfy { $0.rect.width == 10 })
+    }
+
+    @Test("overlap outside the visible window does not split the lane")
+    func overlapOutsideWindow() {
+        let a = NoteSpan(note: 60, channel: ch0, velocity: 1, start: -10, end: 1)
+        let b = NoteSpan(note: 60, channel: ch1, velocity: 1, start: -5, end: 2)
+        // Window 10 s at now = 12 covers 2...12: both ended at or before 2, so only b touches it.
+        let t = rising().trails(spans: [a, b], now: 12)
+        #expect(t.allSatisfy { $0.rect.width == 10 })
+    }
+
+    @Test("sub-lanes on a vertical roll divide the height")
+    func sharedLaneSideways() {
+        let a = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 6, end: nil)
+        let b = NoteSpan(note: 60, channel: ch1, velocity: 1, start: 6, end: nil)
+        let t = sideways().trails(spans: [a, b], now: 10)
+        #expect(t[0].rect.minY == 65 && t[0].rect.height == 5)
+        #expect(t[1].rect.minY == 60 && t[1].rect.height == 5)
+    }
+
+    @Test("a roll of 2,000 spans lays out quickly")
+    func volume() {
+        var spans: [NoteSpan] = []
+        for i in 0..<2000 {
+            spans.append(NoteSpan(note: UInt8(60 + i % 12), channel: ChannelKey(group: 0, channel: UInt8(i % 4)),
+                                  velocity: 0.7, start: Double(i) * 0.004, end: Double(i) * 0.004 + 0.3))
+        }
+        let t = rising().trails(spans: spans, now: 8)
+        #expect(!t.isEmpty)
+    }
+}
