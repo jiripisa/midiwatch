@@ -29,7 +29,15 @@ public final class PacketRing: @unchecked Sendable {
         producer.push(p)
     }
 
+    /// Adds a boundary (`RawPacket.boundary`). There is always room for it, also in a full ring,
+    /// and nothing is lost by it. When no packet has come since the last boundary, that one stands
+    /// for both. Pushing as far as threads are concerned.
+    public func markBoundary(at timestamp: UInt64) {
+        producer.markBoundary(at: timestamp)
+    }
+
     /// Hands over, in order, the packets present when the call began, and returns their number.
+    /// Boundaries are among them.
     /// Packets that arrive meanwhile wait for the next call, so a busy producer cannot hold the
     /// consumer here. `body` must not drain the ring itself.
     public func drain(_ body: (RawPacket) -> Void) -> Int {
@@ -40,7 +48,7 @@ public final class PacketRing: @unchecked Sendable {
         let tail = storage.pointee.tail.load(ordering: .acquiring)
         let count = Int(tail &- head)
         while head != tail {
-            let packet = storage.pointee.slots[Int(head & storage.pointee.mask)]
+            let packet = storage.pointee.slots[storage.pointee.slot(head)]
             head &+= 1
             // Release after each packet, not at the end: a slow body must not keep slots that
             // are already copied out from the producer.
@@ -86,18 +94,34 @@ package struct PacketRingProducer: @unchecked Sendable {
         let tail = storage.pointee.tail.load(ordering: .relaxed)
         // Acquire, see `RingStorage`.
         let head = storage.pointee.head.load(ordering: .acquiring)
-        guard tail &- head <= storage.pointee.mask else {
+        guard tail &- head < storage.pointee.capacity else {
             storage.pointee.lost.add(1, ordering: .relaxed)
             return false
         }
-        storage.pointee.slots[Int(tail & storage.pointee.mask)] = p
+        storage.pointee.slots[storage.pointee.slot(tail)] = p
         storage.pointee.tail.store(tail &+ 1, ordering: .releasing)
         return true
+    }
+
+    /// Never fails, see `RingStorage`.
+    package func markBoundary(at timestamp: UInt64) {
+        let tail = storage.pointee.tail.load(ordering: .relaxed)
+        // The consumer never writes slots, so the last one can be read here, taken or not.
+        if tail > 0, storage.pointee.slots[storage.pointee.slot(tail &- 1)].isBoundary { return }
+        // The slot is free: the last item is a packet (or there is none), and its push has seen, with
+        // acquire, a `head` that leaves at most `capacity` slots in use with it.
+        storage.pointee.slots[storage.pointee.slot(tail)] = .boundary(at: timestamp)
+        storage.pointee.tail.store(tail &+ 1, ordering: .releasing)
     }
 }
 
 /// `tail` counts the packets ever pushed and `head` those ever taken; the difference is the fill
-/// level, and the slot of packet n is n modulo the capacity.
+/// level, and the slot of packet n is n modulo the number of slots. (The indices do not wrap around:
+/// 2^64 packets never come.)
+///
+/// There is one slot more than `capacity`, for a boundary. One is enough: a packet is accepted only
+/// below `capacity`, so the level is above it only after a boundary, which is then the last item,
+/// and the next boundary merges with it.
 ///
 /// Two release/acquire pairs are all the ordering the ring needs:
 /// - `tail`: the producer writes the slot, then stores `tail` with release. A consumer that reads
@@ -113,15 +137,19 @@ private struct RingStorage: ~Copyable {
     let head = Atomic<UInt>(0)
     let tail = Atomic<UInt>(0)
     let lost = Atomic<Int>(0)
-    let mask: UInt
+    let capacity: UInt
     let slots: UnsafeMutablePointer<RawPacket>
 
     init(capacity: Int) {
-        mask = UInt(capacity - 1)
-        slots = .allocate(capacity: capacity)
+        self.capacity = UInt(capacity)
+        slots = .allocate(capacity: capacity + 1)
         // Writing every slot also makes the memory resident, so the first pushes on the
         // realtime thread do not fault pages in.
-        slots.initialize(repeating: RawPacket(timestamp: 0, wordCount: 0, words: (0, 0, 0, 0)), count: capacity)
+        slots.initialize(repeating: RawPacket(timestamp: 0, wordCount: 0, words: (0, 0, 0, 0)), count: capacity + 1)
+    }
+
+    func slot(_ index: UInt) -> Int {
+        Int(index % (capacity + 1))
     }
 
     deinit {

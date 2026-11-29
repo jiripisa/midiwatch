@@ -19,8 +19,6 @@ public enum CaptureError: Error, Equatable {
     case unavailable(Int32)
     /// The source is away.
     case sourceNotFound(PortID)
-    /// The source is there but refuses; the value is CoreMIDI's status.
-    case connectionFailed(PortID, Int32)
 }
 
 /// How a connected port stands with its source.
@@ -37,11 +35,15 @@ public enum LinkStatus: Sendable {
 public protocol CaptureSource: AnyObject, Sendable {
 
     /// Starts capturing `port` into the returned ring. The port stays connected until
-    /// `disconnect`, also while its source is away.
+    /// `disconnect`, also while its source is away or refuses.
     ///
     /// Connecting a connected port returns its ring, whatever its link is like, after making the
-    /// link match the source as it is now, if it can; a link that does so already stays untouched. Only a port that is not connected yet throws, and then it stays
-    /// unconnected: `CaptureError.sourceNotFound` says that its source is away.
+    /// link match the source as it is now, if it can; a link that does so already stays untouched.
+    /// Only a port that is not connected yet throws, and then it stays unconnected:
+    /// `CaptureError.sourceNotFound` says that its source is away.
+    ///
+    /// Before the first message of any link but the first one of the ring, the ring holds a
+    /// boundary: what the source sent in between, such as a note off, did not arrive.
     func connect(_ port: PortID) throws -> PacketRing
 
     /// Nil for a port that is not connected.

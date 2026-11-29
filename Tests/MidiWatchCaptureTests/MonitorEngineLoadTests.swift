@@ -33,6 +33,74 @@ struct MonitorEngineLoadTests {
         #expect(engine.summary(source.id)?.isOnline == true)
     }
 
+    @Test("Replugging within one notification, reported to nobody, ends held notes and marks the gap")
+    func quickReplug() async throws {
+        let source = TestSource(._1_0)
+        let capture = MIDICapture {}
+        let engine = MonitorEngine(capture: capture)
+        engine.setSelection([source.id])
+        engine.start()
+        source.send([[0x2090_3C64]])
+        #expect(await waitUntil { engine.count(source.id) == 1 })
+        source.dispose()
+        let again = TestSource(._1_0, id: source.id)
+        defer { again.dispose() }
+        #expect(await waitUntil { engine.count(source.id) == 2 })
+        #expect(engine.read(source.id) { $0.notes.sounding().isEmpty } == true)
+        again.send([[0x20B0_4A05]])
+        #expect(await waitUntil { engine.count(source.id) == 3 })
+        #expect(engine.lines(source.id).map(\.isGap) == [false, true, false])
+        #expect(engine.summary(source.id)?.isOnline == true)
+    }
+
+    @Test("A link refused after a protocol change ends held notes, and goes on after one gap")
+    func refusedRelink() async throws {
+        let isRefused = Atomic<Bool>(false)
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let capture = MIDICapture(onSetupChanged: {}, connectSource: { port, endpoint, refCon in
+            isRefused.load(ordering: .acquiring)
+                ? OSStatus(kMIDIServerStartErr) : MIDIPortConnectSource(port, endpoint, refCon)
+        })
+        let engine = MonitorEngine(capture: capture)
+        engine.setSelection([source.id])
+        engine.start()
+        source.send([[0x2090_3C64]])
+        #expect(await waitUntil { engine.count(source.id) == 1 })
+        isRefused.store(true, ordering: .releasing)
+        source.setProtocol(._2_0)
+        #expect(await waitUntil { engine.read(source.id) { $0.notes.sounding().isEmpty } == true })
+        #expect(await waitUntil { engine.summary(source.id)?.linkFailed == true })
+        isRefused.store(false, ordering: .releasing)
+        #expect(await waitUntil { engine.summary(source.id)?.linkFailed == false })
+        source.send([[0x40B0_4A00, 0x1234_5678]], as: ._2_0)
+        #expect(await waitUntil { engine.count(source.id) == 3 })
+        #expect(engine.lines(source.id).map(\.isGap) == [false, true, false])
+    }
+
+    @Test("Several replugs give a gap each, in front of what came after them")
+    func severalReplugs() async throws {
+        var source = TestSource(._1_0)
+        defer { source.dispose() }
+        let id = source.id
+        let engine = MonitorEngine(capture: MIDICapture {})
+        engine.setSelection([id])
+        engine.start()
+        for round in 1...10 {
+            source.send((0..<50).map { [$0 == 0 ? 0x2090_3C64 : 0x20B0_4A00 | UInt32($0)] })
+            #expect(await waitUntil { engine.count(id) == round * 51 - 1 })
+            source.dispose()
+            source = TestSource(._1_0, id: id)
+            engine.portReappeared(id)
+        }
+        #expect(await waitUntil { engine.count(id) == 510 })
+        let lines = engine.lines(id)
+        #expect(lines.map(\.isGap) == (0..<510).map { $0 % 51 == 50 })
+        #expect(lines.map(\.time) == lines.map(\.time).sorted())
+        #expect(engine.read(id) { $0.notes.sounding().isEmpty } == true)
+        #expect(engine.summary(id)?.lost == 0)
+    }
+
     @Test("A source absent at start is connected when it appears; stop ends the flow")
     func absentThenStop() async throws {
         let absent = TestSource(._2_0)

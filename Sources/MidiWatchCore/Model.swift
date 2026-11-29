@@ -110,4 +110,12 @@ public struct RawPacket: Sendable {
         self.wordCount = wordCount
         self.words = words
     }
+
+    /// Stands between the messages of two links of one source: the stream is interrupted here.
+    /// No message has 0 words, so none can be mistaken for it.
+    package static func boundary(at timestamp: UInt64) -> RawPacket {
+        RawPacket(timestamp: timestamp, wordCount: 0, words: (0, 0, 0, 0))
+    }
+
+    public var isBoundary: Bool { wordCount == 0 }
 }

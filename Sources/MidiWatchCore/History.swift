@@ -9,7 +9,7 @@ public struct LogEntry: Sendable {
     public let message: MIDIMessage
     /// The raw entries of a composed line in order, including its own id; empty otherwise.
     public let rawIDs: [Int]
-    /// A marker for monitoring restarting after Stop; `raw` and `message` are `.other([])`.
+    /// A marker for an interruption; `raw` and `message` are `.other([])`.
     public let isGap: Bool
     /// The original byte count of a SysEx message, also when its content was dropped.
     public let sysExLength: Int?
@@ -80,10 +80,13 @@ public struct History: Sendable {
         return id
     }
 
-    /// Stores a marker for monitoring restarting after Stop.
+    /// Stores a marker for an interruption: monitoring restarting after Stop, or a new link to the
+    /// source. When the newest entry is a gap already, that one stands for both.
     @discardableResult
     public mutating func appendGap(at time: Double) -> Int {
-        store(time: time, raw: .other([]), isGap: true, sysExLength: nil, contentBytes: 0)
+        let newest = nextID - 1
+        if entry(id: newest)?.isGap == true { return newest }
+        return store(time: time, raw: .other([]), isGap: true, sysExLength: nil, contentBytes: 0)
     }
 
     /// Turns entry `id` into the composed line `parameter` and marks the claimed entries as its parts.

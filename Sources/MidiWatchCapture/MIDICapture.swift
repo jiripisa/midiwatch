@@ -26,9 +26,12 @@ public final class MIDICapture: CaptureSource {
     /// A port the user of this class wants captured. `link` is nil while its source is away, and
     /// when the source is there but the last attempt to link it failed.
     private struct Connection {
-        let ring: PacketRing
+        let ring = PacketRing()
         var link: Link?
+        var wasLinked = false
         var hasFailed = false
+        /// Of an attempt to link that was refused, so never linked; the next attempt takes it.
+        var unusedGate: ReceiveGate?
 
         var status: LinkStatus { link != nil ? .linked : hasFailed ? .failed : .waiting }
     }
@@ -76,15 +79,12 @@ public final class MIDICapture: CaptureSource {
     public func connect(_ port: PortID) throws -> PacketRing {
         try state.withLock { state in
             try openIfNeeded(&state)
-            if var connection = state.connections[port] {
-                update(&connection, port, state)
-                state.connections[port] = connection
-                return connection.ring
-            }
             // Before the ring is allocated, as callers may ask for an absent source again and again.
-            guard MIDISources.endpoint(port) != nil else { throw CaptureError.sourceNotFound(port) }
-            var connection = Connection(ring: PacketRing())
-            try link(&connection, port, state)
+            if state.connections[port] == nil, MIDISources.endpoint(port) == nil {
+                throw CaptureError.sourceNotFound(port)
+            }
+            var connection = state.connections[port] ?? Connection()
+            update(&connection, port, state)
             state.connections[port] = connection
             return connection.ring
         }
@@ -112,9 +112,9 @@ public final class MIDICapture: CaptureSource {
         state.withLock { $0.connections[port]?.link?.protocolID }
     }
 
-    /// The gate of a connected port's current link, for tests.
+    /// The gate of a connected port's current link, or of its last refused one; for tests.
     func gate(_ port: PortID) -> ReceiveGate? {
-        state.withLock { $0.connections[port]?.link?.gate }
+        state.withLock { $0.connections[port].flatMap { $0.link?.gate ?? $0.unusedGate } }
     }
 
     // MARK: Set-up and notifications
@@ -170,40 +170,30 @@ public final class MIDICapture: CaptureSource {
 
     // MARK: Links
 
-    /// `link`, with what came of it left in the connection's status. A connection without a link
-    /// gets another try with the next change, or when its port is connected again.
-    private func update(_ connection: inout Connection, _ port: PortID, _ state: borrowing State) {
-        do {
-            try link(&connection, port, state)
-            connection.hasFailed = false
-        } catch .sourceNotFound {
-            connection.hasFailed = false
-        } catch {
-            connection.hasFailed = true
-        }
-    }
-
     /// Makes the link match the source as it is now: its endpoint, which changes when it comes
-    /// back, and its protocol.
-    private func link(
-        _ connection: inout Connection, _ port: PortID, _ state: borrowing State
-    ) throws(CaptureError) {
-        guard let endpoint = MIDISources.endpoint(port) else {
-            unlink(&connection)
-            throw .sourceNotFound(port)
-        }
+    /// back, and its protocol. A connection that is left without a link gets another try with the
+    /// next change, or when its port is connected again.
+    private func update(_ connection: inout Connection, _ port: PortID, _ state: borrowing State) {
+        connection.hasFailed = false
+        guard let endpoint = MIDISources.endpoint(port) else { return unlink(&connection) }
         let protocolID = MIDISources.nativeProtocol(of: endpoint)
         if let link = connection.link, link.endpoint == endpoint, link.protocolID == protocolID { return }
 
         // The old link goes first: with both, messages would arrive twice and from two producers.
         unlink(&connection)
+        // Now no gate to the ring is open, so this thread is its only producer.
+        if connection.wasLinked { connection.ring.markBoundary(at: mach_absolute_time()) }
         let inputPort = protocolID == ._2_0 ? state.port2 : state.port1
-        let gate = ReceiveGate.open(connection.ring)
-        let status = connectSource(inputPort, endpoint, gate.refCon)
-        guard status == noErr else {
+        let gate = connection.unusedGate ?? ReceiveGate()
+        gate.open(connection.ring)
+        guard connectSource(inputPort, endpoint, gate.refCon) == noErr else {
             gate.close()
-            throw .connectionFailed(port, status)
+            connection.unusedGate = gate
+            connection.hasFailed = true
+            return
         }
+        connection.unusedGate = nil
+        connection.wasLinked = true
         connection.link = Link(endpoint: endpoint, protocolID: protocolID, inputPort: inputPort, gate: gate)
     }
 
@@ -226,9 +216,11 @@ public final class MIDICapture: CaptureSource {
 /// CoreMIDI does not document that no callback runs when `MIDIPortDisconnectSource` returns. On
 /// macOS 27.2 it was seen to wait for the running one, but a guarantee must not rest on that. So
 /// the refCon is not the ring itself but this gate:
-/// - The memory behind a gate is never freed and never used for another connection, so a callback
-///   that comes late finds a closed gate, not a freed ring. It costs a few bytes per connection
-///   made, and connections are made only when the user starts monitoring or a source changes.
+/// - The memory behind a gate is never freed, and a gate that was once linked is never opened
+///   again, so a callback that comes late finds a closed gate, not a freed ring or one that has
+///   another producer. It costs a few bytes per link made, which happens when monitoring starts and
+///   when a source comes back or changes. A refused attempt, which may be repeated every second,
+///   costs nothing: CoreMIDI did not take its gate, so the next attempt uses it.
 /// - The callback announces itself in `active` before it looks for the ring. `close` takes the
 ///   ring away first and then waits until `active` is 0.
 ///
@@ -242,20 +234,27 @@ struct ReceiveGate: @unchecked Sendable {
 
     private struct Storage: ~Copyable {
         let active = Atomic<Int>(0)
-        let ring: Atomic<UnsafeMutableRawPointer?>
-
-        init(_ producer: PacketRingProducer) {
-            ring = Atomic(producer.address)
-        }
+        let ring = Atomic<UnsafeMutableRawPointer?>(nil)
     }
 
     private let storage: UnsafeMutablePointer<Storage>
 
-    /// A new gate to `ring`, which must stay alive until `close` returns.
+    /// A new gate, closed.
+    init() {
+        storage = .allocate(capacity: 1)
+        storage.initialize(to: Storage())
+    }
+
     static func open(_ ring: PacketRing) -> ReceiveGate {
-        let storage = UnsafeMutablePointer<Storage>.allocate(capacity: 1)
-        storage.initialize(to: Storage(ring.producer))
-        return ReceiveGate(refCon: storage)
+        let gate = ReceiveGate()
+        gate.open(ring)
+        return gate
+    }
+
+    /// `ring` must stay alive until `close` returns. What was pushed into it before, such as a
+    /// boundary, happens before all the callback does, as `enter` reads what is stored here.
+    func open(_ ring: PacketRing) {
+        storage.pointee.ring.store(ring.producer.address, ordering: .sequentiallyConsistent)
     }
 
     var refCon: UnsafeMutableRawPointer { UnsafeMutableRawPointer(storage) }

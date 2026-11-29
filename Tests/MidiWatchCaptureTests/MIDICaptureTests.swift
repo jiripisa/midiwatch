@@ -173,7 +173,7 @@ struct MIDICaptureTests {
         defer { again.dispose() }
         #expect(await waitUntil { capture.linkedProtocol(source.id) != nil })
         again.send([[0x20B0_0101]])
-        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
+        #expect(collect(ring, 2).map(words) == [[], [0x20B0_0101]])
         #expect(try capture.connect(source.id) === ring)
     }
 
@@ -192,7 +192,7 @@ struct MIDICaptureTests {
         defer { again.dispose() }
         #expect(await waitUntil { capture.linkStatus(source.id) == .linked })
         again.send([[0x20B0_0101]])
-        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
+        #expect(collect(ring, 2).map(words) == [[], [0x20B0_0101]])
         capture.disconnect(source.id)
         #expect(capture.linkStatus(source.id) == nil)
     }
@@ -216,7 +216,7 @@ struct MIDICaptureTests {
         #expect(try capture.connect(source.id) === ring)
         #expect(capture.linkStatus(source.id) == .linked)
         source.send([[0x40B0_4A00, 0x8765_4321]], as: ._2_0)
-        #expect(collect(ring, 1).map(words) == [[0x40B0_4A00, 0x8765_4321]])
+        #expect(collect(ring, 2).map(words) == [[], [0x40B0_4A00, 0x8765_4321]])
     }
 
     @Test("A failed link whose source goes away waits for it")
@@ -235,15 +235,84 @@ struct MIDICaptureTests {
         #expect(await waitUntil { capture.linkStatus(source.id) == .waiting })
     }
 
-    @Test("A new port that cannot be linked is an error and does not stay connected")
-    func failedFirstLink() {
+    @Test("A new port that cannot be linked is connected all the same, and tried again without new memory")
+    func failedFirstLink() throws {
+        let isRefused = Counter()
         let source = TestSource(._1_0)
         defer { source.dispose() }
-        let capture = MIDICapture(onSetupChanged: {}, connectSource: { _, _, _ in OSStatus(kMIDIServerStartErr) })
-        #expect(throws: CaptureError.connectionFailed(source.id, OSStatus(kMIDIServerStartErr))) {
-            try capture.connect(source.id)
+        let capture = MIDICapture(onSetupChanged: {}, connectSource: { port, endpoint, refCon in
+            isRefused.value == 0 ? OSStatus(kMIDIServerStartErr) : MIDIPortConnectSource(port, endpoint, refCon)
+        })
+        let ring = try capture.connect(source.id)
+        #expect(capture.linkStatus(source.id) == .failed)
+        let gate = try #require(capture.gate(source.id))
+        #expect(gate.enter() == nil)
+        for _ in 0..<5 {
+            #expect(try capture.connect(source.id) === ring)
+            #expect(capture.gate(source.id)?.refCon == gate.refCon)
         }
+        isRefused.increment()
+        #expect(try capture.connect(source.id) === ring)
+        #expect(capture.linkStatus(source.id) == .linked)
+        #expect(capture.gate(source.id)?.refCon == gate.refCon)
+        source.send([[0x20B0_0101]])
+        // No boundary: this is the first link.
+        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
+        capture.disconnect(source.id)
         #expect(capture.linkStatus(source.id) == nil)
+    }
+
+    @Test("A gate that has been linked is never used again; a refused one is, until it is linked")
+    func gateReuse() throws {
+        let refusals = Counter()
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let capture = MIDICapture(onSetupChanged: {}, connectSource: { port, endpoint, refCon in
+            refusals.value % 2 == 1 ? OSStatus(kMIDIServerStartErr) : MIDIPortConnectSource(port, endpoint, refCon)
+        })
+        let ring = try capture.connect(source.id)
+        let first = try #require(capture.gate(source.id))
+        refusals.increment()
+        source.setProtocol(._2_0)
+        _ = try capture.connect(source.id)
+        #expect(first.enter() == nil)
+        let refused = try #require(capture.gate(source.id))
+        #expect(refused.refCon != first.refCon)
+        for _ in 0..<3 { _ = try capture.connect(source.id) }
+        #expect(capture.gate(source.id)?.refCon == refused.refCon)
+        refusals.increment()
+        #expect(try capture.connect(source.id) === ring)
+        #expect(capture.gate(source.id)?.refCon == refused.refCon)
+        #expect(first.enter() == nil)
+        // One boundary for all the attempts.
+        source.send([[0x40B0_4A00, 0x8765_4321]], as: ._2_0)
+        #expect(collect(ring, 2).map(words) == [[], [0x40B0_4A00, 0x8765_4321]])
+        // It has been linked now, so the next link gets another one.
+        source.setProtocol(._1_0)
+        _ = try capture.connect(source.id)
+        #expect(capture.linkStatus(source.id) == .linked)
+        #expect(capture.gate(source.id)?.refCon != refused.refCon && refused.enter() == nil)
+    }
+
+    @Test("A ring that is full when its source comes back gets the boundary after what it holds")
+    func boundaryInFullRing() throws {
+        let source = TestSource(._1_0)
+        let capture = MIDICapture {}
+        let ring = try capture.connect(source.id)
+        for n in 0..<3_300 { source.send((0..<10).map { [numbered((n * 10 + $0) % 16_384)] }) }
+        for _ in 0..<2_000 where ring.lost < 33_000 - 32_768 { usleep(1_000) }
+        #expect(ring.lost == 33_000 - 32_768)
+        source.dispose()
+        let again = TestSource(._1_0, id: source.id)
+        defer { again.dispose() }
+        let before = mach_absolute_time()
+        #expect(try capture.connect(source.id) === ring)
+        var last: RawPacket?, boundaries = 0
+        #expect(ring.drain { last = $0; boundaries += $0.isBoundary ? 1 : 0 } == 32_769)
+        #expect(boundaries == 1 && last?.isBoundary == true)
+        #expect(try #require(last).timestamp >= before && ring.lost == 33_000 - 32_768)
+        again.send([[0x20B0_0101]])
+        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
     }
 
     @Test("Connecting at once after a source came back does not wait for the notification")
@@ -256,7 +325,7 @@ struct MIDICaptureTests {
         defer { again.dispose() }
         #expect(try capture.connect(source.id) === ring)
         again.send([[0x20B0_0101]])
-        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
+        #expect(collect(ring, 2).map(words) == [[], [0x20B0_0101]])
     }
 
     @Test("A protocol change on a connected source moves it to the other port")
@@ -271,7 +340,7 @@ struct MIDICaptureTests {
         source.setProtocol(._2_0)
         #expect(await waitUntil { capture.linkedProtocol(source.id) == ._2_0 })
         source.send([[0x40B0_4A00, 0x8765_4321]], as: ._2_0)
-        #expect(collect(ring, 1).map(words) == [[0x40B0_4A00, 0x8765_4321]])
+        #expect(collect(ring, 2).map(words) == [[], [0x40B0_4A00, 0x8765_4321]])
     }
 
     @Test("Connecting and disconnecting under a flood of messages is safe")
@@ -375,6 +444,37 @@ struct ReceiveGateTests {
         #expect(gone == nil)
         #expect(gate.enter() == nil)
         gate.close()
+    }
+
+    @Test("A boundary between two links has one producer before it and another one after it")
+    func boundaryBetweenProducers() {
+        let ring = PacketRing(capacity: 64)
+        let rounds = 300
+        var boundaries = 0, packets = 0
+        for _ in 0..<rounds {
+            // Room for the round's first packet: without one, its boundary would merge with the last.
+            _ = ring.drain { if $0.isBoundary { boundaries += 1 } }
+            let gate = ReceiveGate.open(ring)
+            let packet = packet
+            let pushed = Counter()
+            let done = DispatchSemaphore(value: 0)
+            DispatchQueue.global(qos: .userInteractive).async {
+                while let producer = gate.enter() {
+                    _ = producer.push(packet)
+                    gate.leave()
+                    pushed.increment()
+                }
+                done.signal()
+            }
+            while pushed.value == 0 {}
+            packets += ring.drain { if $0.isBoundary { boundaries += 1 } }
+            gate.close()
+            ring.markBoundary(at: 1)
+            done.wait()
+        }
+        _ = ring.drain { if $0.isBoundary { boundaries += 1 } }
+        #expect(boundaries == rounds)
+        #expect(packets > 0)
     }
 
     @Test("The ring is never used after close returned, whatever the timing")

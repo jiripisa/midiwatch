@@ -9,7 +9,8 @@ public struct PortSummary: Sendable {
     /// Different after every change the UI must redraw the port for; never reused, also not by
     /// another port or by the same port after it was removed and added again.
     public let version: Int
-    /// The time of the newest message, 0 when there is none. It never goes back.
+    /// The time of the newest message since the last reset, 0 when there is none. Between resets
+    /// it never goes back.
     public let lastActivity: Double
     /// The time of the message the port's panel appears with.
     public let firstSeen: Double?
@@ -31,8 +32,11 @@ public struct PortSummary: Sendable {
 ///
 /// A reader, such as the UI, can never make the thread lose messages. The thread takes the packets
 /// out of the rings without any lock. If a reader holds a port's state just then, they wait in the
-/// thread's own memory for the next look, and the other ports are not delayed. Only the calls that
-/// change something wait for readers.
+/// thread's own memory for the next look, and the other ports are not delayed.
+///
+/// The calls that change something do wait for readers, and the thread with them: a `read` whose
+/// body stays for long then also keeps every ring from being drained. A ring of 32,768 packets
+/// holds about 3 s at 10,000 messages/s; what comes after that is lost (and counted).
 public final class MonitorEngine: Sendable {
 
     private let shared: Shared
@@ -65,7 +69,7 @@ public final class MonitorEngine: Sendable {
     }
 
     /// Connects the selected ports. The states of ports that were selected before go on, with a
-    /// gap in the history of those that have any.
+    /// gap in the history of those that have any, unless it ends with a gap already.
     public func start() {
         shared.perform(.start)
     }
@@ -80,12 +84,13 @@ public final class MonitorEngine: Sendable {
         shared.perform(.reset)
     }
 
-    /// The source of a port is no longer there, or no longer online.
+    /// The source of a port is no longer there, or no longer online. Its notes end.
     public func portDisappeared(_ p: PortID) {
         shared.perform(.portDisappeared(p))
     }
 
-    /// The source of a port is there again.
+    /// The source of a port is there again. The gap is marked by the boundary that the capture
+    /// source puts between two links, not here.
     public func portReappeared(_ p: PortID) {
         shared.perform(.portReappeared(p))
     }
@@ -266,8 +271,6 @@ private final class EngineThread {
         /// What the readers should see, and what they see. They differ only until the next `apply`.
         var status = Status()
         var shownStatus = Status()
-        /// A gap to be marked before the next packet.
-        var gapTime: Double?
 
         var id: PortID { box.id }
 
@@ -372,7 +375,10 @@ private final class EngineThread {
         isRunning = true
         shared.published.withLock { $0.stoppedAt = nil }
         // Before the connections, and so before any message.
-        for port in ports.values where selection.contains(port.id) { markGap(port) }
+        let time = now()
+        for port in ports.values where selection.contains(port.id) {
+            change(port) { $0.state.markGap(at: time) }
+        }
         applySelection()
         nextLinkCheck = now() + Self.linkCheckInterval
     }
@@ -403,7 +409,6 @@ private final class EngineThread {
             port.ring?.discardAll()
             port.pending.removeAll()
             port.next = 0
-            port.gapTime = nil
             port.lostOffset = -(port.ring?.lost ?? 0)
             port.status.lost = 0
             port.shownStatus.lost = 0
@@ -432,24 +437,11 @@ private final class EngineThread {
     private func reappeared(_ id: PortID) {
         gone.remove(id)
         guard let port = ports[id] else { return }
-        // Before what the source has already sent again, as far as it is not applied yet.
-        setOnline(port)
+        port.status.isOnline = true
         // Also when the port is linked: that may be the old link, if the capture source has not yet
         // noticed the change. If the link is good, this does nothing.
         if isRunning { connect(port) }
         apply(port, waiting: true)
-    }
-
-    private func setOnline(_ port: Port) {
-        guard !port.status.isOnline else { return }
-        port.status.isOnline = true
-        // While stopped, start will mark the gap.
-        if isRunning { markGap(port) }
-    }
-
-    /// A state without history gets no gap, as there is nothing it would separate.
-    private func markGap(_ port: Port) {
-        port.gapTime = now()
     }
 
     // MARK: Connections
@@ -491,7 +483,7 @@ private final class EngineThread {
                 connect(port)
             }
             // It came back before anyone saw that it had been away.
-            if before == .waiting, port.link != .waiting, !gone.contains(port.id) { setOnline(port) }
+            if before == .waiting, port.link != .waiting, !gone.contains(port.id) { port.status.isOnline = true }
         }
     }
 
@@ -520,7 +512,7 @@ private final class EngineThread {
     @discardableResult
     private func apply(_ port: Port, waiting: Bool) -> Bool {
         if port.isConnected { port.status.lost = port.lostOffset + (port.ring?.lost ?? 0) }
-        while port.next < port.pending.count || port.status != port.shownStatus || port.gapTime != nil {
+        while port.next < port.pending.count || port.status != port.shownStatus {
             let batch = port.next..<min(port.next + Self.batchSize, port.pending.count)
             let status = port.status
             let version = nextVersion()
@@ -529,13 +521,15 @@ private final class EngineThread {
                 contents.isOnline = status.isOnline
                 contents.linkFailed = status.linkFailed
                 contents.state.lost = status.lost
-                if let time = port.gapTime, contents.state.history.count > 0 {
-                    contents.state.history.appendGap(at: time)
-                    isChanged = true
-                }
                 for index in batch {
                     let packet = port.pending[index]
                     let time = hostSeconds(packet.timestamp)
+                    if packet.isBoundary {
+                        contents.state.breakContinuity(at: time)
+                        contents.state.markGap(at: time)
+                        isChanged = true
+                        continue
+                    }
                     guard contents.state.apply(packet, seconds: time) else { continue }
                     isChanged = true
                     contents.lastActivity = max(contents.lastActivity, time)
@@ -545,11 +539,12 @@ private final class EngineThread {
             }
             guard isFree else { return false }
             port.shownStatus = status
-            port.gapTime = nil
             port.next = batch.upperBound
             if let onApplied {
                 let time = now()
-                for index in batch { onApplied(port.id, time - hostSeconds(port.pending[index].timestamp)) }
+                for index in batch where !port.pending[index].isBoundary {
+                    onApplied(port.id, time - hostSeconds(port.pending[index].timestamp))
+                }
             }
         }
         port.pending.removeAll(keepingCapacity: true)
@@ -584,6 +579,13 @@ private final class EngineThread {
 
     private func now() -> Double {
         hostSeconds(mach_absolute_time())
+    }
+}
+
+private extension PortState {
+    /// A state without history gets no gap, as there is nothing it would separate.
+    mutating func markGap(at time: Double) {
+        if history.count > 0 { history.appendGap(at: time) }
     }
 }
 

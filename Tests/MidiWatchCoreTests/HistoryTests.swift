@@ -104,6 +104,23 @@ struct HistoryTests {
         #expect(h.entry(id: g) != nil)
     }
 
+    @Test("two gaps never stand next to each other, the first one stays")
+    func adjacentGaps() {
+        var h = History(maxMessages: 3)
+        _ = h.append(note(1), at: 1)
+        let g = h.appendGap(at: 2)
+        #expect(h.appendGap(at: 3) == g)
+        #expect(h.count == 2)
+        #expect(h.entry(id: g)?.time == 2)
+        _ = h.append(note(2), at: 4)
+        #expect(h.appendGap(at: 5) == g + 2)
+        // The buffer is full now, the newest entry is no longer its last slot.
+        _ = h.append(note(3), at: 6)
+        #expect(h.appendGap(at: 7) == g + 4)
+        #expect(h.appendGap(at: 8) == g + 4)
+        #expect(h.count == 3)
+    }
+
     @Test("gaps are always listed, whatever the filter")
     func gapAlwaysListed() {
         var h = History()

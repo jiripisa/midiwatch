@@ -10,6 +10,8 @@ final class FakeSource: CaptureSource {
         var links: [PortID: LinkStatus] = [:]
         var absent: Set<PortID> = []
         var refusing: Set<PortID> = []
+        /// The ports whose ring has had a link.
+        var wasLinked: Set<PortID> = []
         var connects: [PortID] = []
         var disconnects: [PortID] = []
     }
@@ -36,10 +38,10 @@ final class FakeSource: CaptureSource {
             let isNew = state.links[port] == nil
             if isNew {
                 if state.absent.contains(port) { throw CaptureError.sourceNotFound(port) }
-                if state.refusing.contains(port) { throw CaptureError.connectionFailed(port, -1) }
                 if !reusesRings || state.rings[port] == nil { state.rings[port] = PacketRing(capacity: capacity) }
             }
-            state.links[port] = state.currentStatus(port)
+            if isNew { state.wasLinked.remove(port) }
+            state.relink(port)
             return (state.rings[port]!, isNew)
         }
         if isNew { onConnect(port, ring) }
@@ -72,7 +74,7 @@ final class FakeSource: CaptureSource {
     func setPresent(_ port: PortID, _ isPresent: Bool) {
         state.withLock { state in
             if isPresent { state.absent.remove(port) } else { state.absent.insert(port) }
-            if state.links[port] != nil { state.links[port] = state.currentStatus(port) }
+            if state.links[port] != nil { state.relink(port) }
         }
     }
 
@@ -80,7 +82,7 @@ final class FakeSource: CaptureSource {
     func setRefusing(_ port: PortID, _ refuses: Bool) {
         state.withLock { state in
             if refuses { state.refusing.insert(port) } else { state.refusing.remove(port) }
-            if refuses, state.links[port] != nil { state.links[port] = state.currentStatus(port) }
+            if refuses, state.links[port] != nil { state.relink(port) }
         }
     }
 
@@ -101,7 +103,12 @@ final class FakeSource: CaptureSource {
 }
 
 private extension FakeSource.State {
-    func currentStatus(_ port: PortID) -> LinkStatus {
-        absent.contains(port) ? .waiting : refusing.contains(port) ? .failed : .linked
+    /// Links the port to its source as it is now, as `MIDICapture` does it.
+    mutating func relink(_ port: PortID) {
+        guard !absent.contains(port) else { return links[port] = .waiting }
+        if links[port] == .linked, !refusing.contains(port) { return }
+        if wasLinked.contains(port) { rings[port]?.markBoundary(at: mach_absolute_time()) }
+        links[port] = refusing.contains(port) ? .failed : .linked
+        if links[port] == .linked { wasLinked.insert(port) }
     }
 }

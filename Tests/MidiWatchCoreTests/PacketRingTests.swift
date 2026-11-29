@@ -99,6 +99,83 @@ struct PacketRingTests {
         #expect(ring.drain { _ in } == 2)
     }
 
+    /// Nil for a boundary.
+    private func drained(_ ring: PacketRing) -> [UInt32?] {
+        var seen: [UInt32?] = []
+        _ = ring.drain { seen.append($0.isBoundary ? nil : $0.words.0) }
+        return seen
+    }
+
+    @Test("A boundary comes in its place, with its time")
+    func boundary() {
+        let ring = PacketRing(capacity: 4)
+        _ = ring.push(packet(1))
+        ring.markBoundary(at: 77)
+        _ = ring.push(packet(2))
+        var seen: [RawPacket] = []
+        #expect(ring.drain { seen.append($0) } == 3)
+        #expect(seen.map(\.isBoundary) == [false, true, false])
+        #expect(seen.map(\.timestamp) == [3, 77, 6])
+    }
+
+    @Test("A full ring takes a boundary after what it holds, and counts nothing as lost by it")
+    func boundaryWhenFull() {
+        let ring = PacketRing(capacity: 4)
+        for round in UInt32(0)..<5 {
+            let numbers = (0..<4).map { round * 4 + UInt32($0) }
+            for i in numbers { #expect(ring.push(packet(i))) }
+            ring.markBoundary(at: 1)
+            #expect(ring.lost == Int(round))
+            #expect(ring.push(packet(99)) == false)
+            ring.markBoundary(at: 2)
+            let expected: [UInt32?] = numbers + [nil]
+            #expect(drained(ring) == expected)
+            #expect(ring.lost == Int(round) + 1)
+        }
+    }
+
+    @Test("Boundaries without a message between them are one, which keeps the first time")
+    func boundariesMerge() {
+        let ring = PacketRing(capacity: 4)
+        _ = ring.push(packet(1))
+        for time in UInt64(5)..<15 { ring.markBoundary(at: time) }
+        var times: [UInt64] = []
+        _ = ring.drain { if $0.isBoundary { times.append($0.timestamp) } }
+        #expect(times == [5])
+        // Also when the first one has been taken already.
+        ring.markBoundary(at: 20)
+        #expect(drained(ring) == [])
+        _ = ring.push(packet(2))
+        ring.markBoundary(at: 21)
+        #expect(drained(ring) == [2, nil])
+    }
+
+    @Test("No boundary is forgotten in a ring that fills up again and again while it is drained")
+    func boundariesUnderLoad() {
+        let ring = PacketRing(capacity: 4)
+        let blocks: UInt32 = 5_000
+        let producer = Thread {
+            for block in 0..<blocks {
+                for i in 0..<6 { while !ring.push(self.packet(block * 6 + UInt32(i))) { sched_yield() } }
+                ring.markBoundary(at: 1)
+            }
+        }
+        producer.start()
+        var seen: [UInt32?] = []
+        let deadline = ContinuousClock.now + .seconds(60)
+        while seen.count < Int(blocks) * 7, ContinuousClock.now < deadline {
+            let new = drained(ring)
+            seen += new
+            if new.isEmpty { sched_yield() }
+        }
+        var expected: [UInt32?] = []
+        for block in 0..<blocks {
+            for i in UInt32(0)..<6 { expected.append(block * 6 + i) }
+            expected.append(nil)
+        }
+        #expect(seen == expected)
+    }
+
     @Test("Timestamps 0 and in the future become now")
     func timestamps() {
         #expect(clampTimestamp(0, now: 5) == 5)

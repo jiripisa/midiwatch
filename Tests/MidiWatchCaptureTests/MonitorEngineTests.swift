@@ -104,10 +104,11 @@ struct MonitorEngineTests {
         #expect(engine.now == initial)
         engine.start()
         let low = seconds(mach_absolute_time()), now = engine.now, high = seconds(mach_absolute_time())
-        #expect(low <= now && now <= high)
+        // 10 ns, as this conversion and the engine's round differently and can read the same tick.
+        #expect(low - 1e-8 <= now && now <= high + 1e-8)
         engine.stop()
         let stopped = engine.now
-        #expect(stopped >= now && stopped <= seconds(mach_absolute_time()))
+        #expect(stopped >= now && stopped <= seconds(mach_absolute_time()) + 1e-8)
         try await Task.sleep(for: .milliseconds(5))
         engine.reset()
         engine.stop()
@@ -420,6 +421,176 @@ struct MonitorEngineTests {
         #expect(await waitUntil { engine.count(portA) == 1 })
     }
 
+    /// The notes that still sound, and for each line of the log whether it is a gap.
+    private func seen(_ engine: MonitorEngine) -> (sounding: Int?, gaps: [Bool]) {
+        (engine.read(portA) { $0.notes.sounding().count }, engine.lines(portA).map(\.isGap))
+    }
+
+    private func expectOrderedTimes(_ engine: MonitorEngine) {
+        let times = engine.lines(portA).map(\.time)
+        #expect(times == times.sorted())
+    }
+
+    @Test("The gap stands before what a source sends between its return and the report of it")
+    func gapBeforeNewMessages() async throws {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, cc(1))
+        source.setPresent(portA, false)
+        engine.portDisappeared(portA)
+        source.setPresent(portA, true)
+        source.push(portA, cc(2))
+        try await Task.sleep(for: .milliseconds(20))
+        engine.portReappeared(portA)
+        source.push(portA, cc(3))
+        #expect(await waitUntil { engine.count(portA) == 4 })
+        #expect(seen(engine).gaps == [false, true, false, false])
+        expectOrderedTimes(engine)
+    }
+
+    @Test("The gap is not later than messages that are still in the ring at the report")
+    func gapTime() async throws {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, cc(1))
+        source.setPresent(portA, false)
+        engine.portDisappeared(portA)
+        source.setPresent(portA, true)
+        for n in 0..<20 { source.push(portA, cc(n)) }
+        engine.portReappeared(portA)
+        #expect(await waitUntil { engine.count(portA) == 22 })
+        #expect(seen(engine).gaps == [false, true] + Array(repeating: false, count: 20))
+        expectOrderedTimes(engine)
+    }
+
+    @Test("A quick replug that nobody reports ends held notes and marks the gap")
+    func unreportedReplug() async throws {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, noteOn)
+        source.setPresent(portA, false)
+        source.setPresent(portA, true)
+        #expect(await waitUntil { seen(engine) == (0, [false, true]) })
+        source.push(portA, cc(1))
+        #expect(await waitUntil { engine.count(portA) == 3 })
+        #expect(seen(engine).gaps == [false, true, false])
+        #expect(engine.summary(portA)?.isOnline == true)
+        expectOrderedTimes(engine)
+    }
+
+    @Test("A refused link ends held notes and marks one gap, however often it is retried")
+    func refusedLink() async {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, noteOn)
+        source.setRefusing(portA, true)
+        #expect(await waitUntil { seen(engine) == (0, [false, true]) })
+        let connects = source.connects.count
+        #expect(await waitUntil { source.connects.count >= connects + 2 })
+        source.setRefusing(portA, false)
+        engine.portReappeared(portA)
+        source.push(portA, cc(1))
+        #expect(await waitUntil { engine.count(portA) == 3 })
+        #expect(seen(engine).gaps == [false, true, false])
+        expectOrderedTimes(engine)
+    }
+
+    @Test("A boundary in a full ring is not forgotten and nothing is lost by it")
+    func boundaryInFullRing() async {
+        let source = FakeSource(capacity: 4, onConnect: { _, ring in
+            for n in 0..<5 { _ = ring.push(FakeSource.packet([n == 0 ? noteOn : cc(n)])) }
+            ring.markBoundary(at: mach_absolute_time())
+        })
+        let engine = running(source)
+        #expect(await waitUntil { engine.count(portA) == 5 })
+        #expect(seen(engine) == (0, [false, false, false, false, true]))
+        #expect(engine.summary(portA)?.lost == 1)
+    }
+
+    @Test("Several relinks give a gap each, unless nothing came between them")
+    func severalRelinks() async {
+        let source = FakeSource()
+        let engine = running(source)
+        for round in 0..<10 {
+            source.push(portA, noteOn)
+            for _ in 0...(round % 3) {
+                source.setPresent(portA, false)
+                source.setPresent(portA, true)
+            }
+        }
+        #expect(await waitUntil { engine.count(portA) == 20 })
+        #expect(seen(engine) == (0, (0..<20).map { !$0.isMultiple(of: 2) }))
+        expectOrderedTimes(engine)
+    }
+
+    @Test("A first connection, at start or later, marks no gap; neither does a boundary without history")
+    func firstConnection() async throws {
+        let source = FakeSource()
+        source.setPresent(portA, false)
+        let engine = running(source)
+        source.setPresent(portA, true)
+        engine.portReappeared(portA)
+        source.setPresent(portA, false)
+        source.setPresent(portA, true)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(engine.count(portA) == 0)
+        source.push(portA, cc(1))
+        #expect(await waitUntil { engine.count(portA) == 1 })
+        #expect(seen(engine).gaps == [false])
+    }
+
+    @Test("Stop, unplug, start, replug and more of it leave one gap")
+    func oneGap() async {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, cc(1))
+        engine.stop()
+        source.setPresent(portA, false)
+        engine.portDisappeared(portA)
+        engine.start()
+        source.setPresent(portA, true)
+        engine.portReappeared(portA)
+        for _ in 0..<3 {
+            engine.stop()
+            engine.start()
+            source.setPresent(portA, false)
+            engine.portDisappeared(portA)
+            source.setPresent(portA, true)
+            engine.portReappeared(portA)
+        }
+        source.push(portA, cc(2))
+        #expect(await waitUntil { engine.count(portA) >= 3 })
+        #expect(seen(engine).gaps == [false, true, false])
+        expectOrderedTimes(engine)
+    }
+
+    @Test("Reset discards what is still in a ring and was not even taken out of it")
+    func resetDiscardsRing() async throws {
+        let source = FakeSource()
+        let isHeld = DispatchSemaphore(value: 0), mayGoOn = DispatchSemaphore(value: 0)
+        let hasHeld = Atomic<Bool>(false)
+        // Keeps the engine's thread busy with port B.
+        let engine = MonitorEngine(capture: source, onApplied: { port, _ in
+            guard port == portB, !hasHeld.exchange(true, ordering: .acquiringAndReleasing) else { return }
+            isHeld.signal()
+            mayGoOn.wait()
+        })
+        engine.setSelection([portA, portB])
+        engine.start()
+        source.push(portB, cc(1))
+        await Task.detached { isHeld.waitForTest() }.value
+        for n in 0..<50 { source.push(portA, cc(n)) }
+        let reset = Task.detached { engine.reset() }
+        // Long enough for the request to be there when the thread goes on.
+        try await Task.sleep(for: .milliseconds(100))
+        mayGoOn.signal()
+        await reset.value
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(engine.count(portA) == 0)
+        source.push(portA, cc(9))
+        #expect(await waitUntil { engine.count(portA) == 1 })
+    }
+
     @Test("A reader that stays too long delays only its own port, and nothing is lost")
     func slowReader() async throws {
         let source = FakeSource(capacity: 64)
@@ -491,6 +662,11 @@ struct MonitorEngineTests {
 }
 
 private let engineFarFuture = 1e12
+
+private extension DispatchSemaphore {
+    /// `wait`, from asynchronous code; what it waits for comes from a thread of its own.
+    func waitForTest() { wait() }
+}
 
 /// Holds a port's state, as a UI that takes far too long to read it would, until `finish`.
 private final class Reader: Sendable {
