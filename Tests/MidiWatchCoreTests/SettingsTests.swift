@@ -118,6 +118,39 @@ struct SettingsTests {
         #expect(settings.resolve(source(7, "Pads"), among: [source(7, "Pads")]) == nil)
     }
 
+    @Test("A port of the same name on another device is a new port, and takes over nothing")
+    func otherDevice() {
+        var settings = saved(source(1, "Port 1", device: "A"))
+        settings.selectedPorts = [id(1)]
+        settings.mainClock = id(1)
+        let before = settings
+        let new = source(7, "Port 1", device: "B")
+        #expect(settings.resolve(new, among: [new]) == nil)
+        settings.adopt([new])
+        #expect(settings[id(1)] == before[id(1)] && settings[id(7)] == PortSettings())
+        #expect(settings.selectedPorts == [id(1)] && settings.mainClock == id(1))
+        // The right one is still found, also with the other one there.
+        let back = source(8, "Port 1", device: "A")
+        #expect(settings.resolve(back, among: [new, back]) == id(1))
+    }
+
+    @Test("The same port name on other devices makes a port neither ambiguous nor another one")
+    func sameNameOnDevices() {
+        var settings = saved(source(1, "Port 1", device: "A"), source(2, "Port 1", device: "B"))
+        let a = settings[id(1)], b = settings[id(2)]
+        // Two absent and two new of the name, one of each on each device.
+        let now = [source(7, "Port 1", device: "B"), source(8, "Port 1", device: "A")]
+        #expect(now.map { settings.resolve($0, among: now) } == [id(2), id(1)])
+        settings.adopt(now)
+        #expect(settings[id(8)] == a && settings[id(7)] == b)
+    }
+
+    @Test("Another port of the same device is a new port")
+    func otherPortOfDevice() {
+        let new = source(7, "Port 2", device: "A")
+        #expect(saved(source(1, "Port 1", device: "A")).resolve(new, among: [new]) == nil)
+    }
+
     @Test("The saved port is still there: a second one of its name is a new port")
     func notAbsent() {
         let settings = saved(source(1))
@@ -191,7 +224,8 @@ struct SettingsTests {
         settings.adopt([source(1, "Renamed", device: "New")])
         settings.adopt([])
         #expect(settings.ports[id(1)]?.portName == "Renamed" && settings.ports[id(1)]?.deviceName == "New")
-        #expect(settings.resolve(source(7, "Renamed"), among: [source(7, "Renamed")]) == id(1))
+        let new = source(7, "Renamed", device: "New")
+        #expect(settings.resolve(new, among: [new]) == id(1))
     }
 
     @Test("A change of settings alone does not lose the remembered name")

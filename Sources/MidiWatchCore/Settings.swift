@@ -193,15 +193,20 @@ public struct AppSettings: Codable, Equatable, Sendable {
 
     /// The saved port that `source` is, nil for a new one. `all` are the sources that are there now.
     ///
-    /// CoreMIDI can give a device a new unique ID. Then it is recognised by its name, but only if
-    /// there is no doubt: exactly one saved port of the name is absent, and exactly one source of
-    /// the name is not saved. Every source that was ever seen is saved (`adopt`), so a controller
+    /// CoreMIDI can give a port a new unique ID. Then it is recognised by its name and its device's
+    /// name, but only if there is no doubt: exactly one saved port of both names is absent, and
+    /// exactly one source of both names is not saved. The port name alone would not do, as many
+    /// devices have a "Port 1". Every source that was ever seen is saved (`adopt`), so a controller
     /// cannot be taken for its identical twin when one of them is away.
     public func resolve(_ source: MIDISourceInfo, among all: [MIDISourceInfo]) -> PortID? {
         if ports[source.id] != nil { return source.id }
         let present = Set(all.map(\.id))
-        let absent = ports.filter { $0.value.portName == source.portName && !present.contains($0.key) }
-        let unsaved = all.filter { $0.portName == source.portName && ports[$0.id] == nil }
+        let absent = ports.filter { id, port in
+            port.portName == source.portName && port.deviceName == source.deviceName && !present.contains(id)
+        }
+        let unsaved = all.filter {
+            $0.portName == source.portName && $0.deviceName == source.deviceName && ports[$0.id] == nil
+        }
         guard absent.count == 1, unsaved.count == 1 else { return nil }
         return absent.first?.key
     }

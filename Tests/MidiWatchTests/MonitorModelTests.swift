@@ -182,6 +182,18 @@ struct MonitorModelTests {
         #expect(rig.store.load()[new].displayName == "TEO-5")
     }
 
+    @Test("A port of the same name on another device is not monitored in place of one that is away")
+    func sameNameOtherDevice() {
+        let new = PortID(rawValue: 7)
+        let rig = Rig(sources: [source(portA, "Port 1", device: "A")], select: [portA])
+        rig.model.settings[portA].displayName = "TEO-5"
+        rig.model.start()
+        rig.sources = [source(new, "Port 1", device: "B")]
+        rig.model.sourcesChanged()
+        #expect(rig.model.settings.selectedPorts == [portA] && rig.capture.connected == [portA])
+        #expect(rig.model.portGroups.flatMap(\.ports).map(\.name) == ["TEO-5", "Port 1"])
+    }
+
     // MARK: Panels
 
     @Test("A panel appears with a message of an enabled kind; until then the port list shows activity")
