@@ -16,24 +16,24 @@ public struct TrailRect: Equatable, Sendable {
 ///
 /// `size` is the roll area without the keys. Rising: the keys sit below it, `now` is its bottom edge and
 /// older is higher. Left to right: the keys sit to its left, `now` is its right edge and older is further
-/// left; low notes are at the bottom. Lanes are the extents of the key rectangles of a `KeyboardLayout`
-/// of the same range laid across the roll.
+/// left; low notes are at the bottom. Lanes are the extents of the keyboard's keys.
 public struct RollLayout: Equatable, Sendable {
     public static let minimumTrailLength: CGFloat = 2
     public static let brightnessFloor = 0.2
 
     public let keyboard: KeyboardLayout
     public let size: CGSize
-    public let orientation: RollOrientation
     /// The seconds the roll spans, within 2...32.
     public let window: Double
 
-    public init(range: ClosedRange<UInt8>, size: CGSize, orientation: RollOrientation, window: Double) {
-        keyboard = KeyboardLayout(range: range, size: size, orientation: orientation)
+    /// The keyboard lies along all of the roll.
+    public init(keyboard: KeyboardLayout, size: CGSize, window: Double) {
+        self.keyboard = keyboard
         self.size = size
-        self.orientation = orientation
         self.window = Self.clamped(window)
     }
+
+    public var orientation: RollOrientation { keyboard.orientation }
 
     /// The one clamp of a window to 2...32 seconds, shared by all that depends on it.
     public static func clamped(_ window: Double) -> Double {

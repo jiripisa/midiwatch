@@ -95,6 +95,36 @@ struct PanelPictures {
         try picture(stopped, "scrolled-back")
     }
 
+    /// The keys in their ranges, sizes and views, lit at several velocities and on two channels.
+    @Test("keyboards", arguments: [450.0, 900])
+    func keyboards(panelWidth: Double) async throws {
+        let rig = rig()
+        try await play(rig)
+        for (note, velocity, channel) in [(53, 20, 0), (54, 127, 0), (55, 70, 0), (57, 127, 1), (58, 50, 1), (60, 30, 1), (61, 100, 0), (61, 100, 1), (64, 127, 0)] as [(UInt32, UInt32, UInt32)] {
+            try await rig.send(0x2090_0000 | channel << 16 | note << 8 | velocity)
+        }
+        for number in [0, 1, 9] as [UInt8] { rig.model.settings[portA][.channel(channel(number))].isHidden = true }
+        for range in KeyRange.allCases {
+            rig.model.settings[portA][.all].range = range
+            for view in RollOrientation.allCases {
+                rig.model.settings[portA][.all].view = view
+                rig.model.settings[portA][.all].rollOpen = true
+                try picture(rig, "keys-\(Int(panelWidth))-\(view)-\(range)", width: panelWidth + 24)
+            }
+            rig.model.settings[portA][.all].rollOpen = false
+            try picture(rig, "keys-\(Int(panelWidth))-closed-\(range)", width: panelWidth + 24)
+        }
+    }
+
+    /// Wider than any keyboard.
+    @Test("a very wide panel")
+    func wide() async throws {
+        let rig = rig { $0[portA][.all].range = .full88 }
+        try await play(rig)
+        for number in [0, 1, 9] as [UInt8] { rig.model.settings[portA][.channel(channel(number))].isHidden = true }
+        try picture(rig, "keys-1500-rising-full88", width: 1524)
+    }
+
     @Test("controls and log")
     func controls() async throws {
         let rig = rig {

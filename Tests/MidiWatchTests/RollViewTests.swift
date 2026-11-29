@@ -389,11 +389,11 @@ struct RollLabelLayersTests {
         (labels.layer.sublayers ?? []).compactMap { $0 as? CATextLayer }.filter { !$0.isHidden }
     }
 
-    @Test("the texts of a frame: octaves on the keys, beats in an open roll with a clock")
+    @Test("the texts of a frame: beats in an open roll with a clock")
     func set() {
         var inputs = inputs()
         let set = RollLabelSet(inputs, size: size)
-        #expect(set.octaves.map(\.text) == ["C3", "C4"] && set.beats.count >= 4)
+        #expect(set.beats.count >= 4)
         inputs.grid = nil
         #expect(RollLabelSet(inputs, size: size).beats.isEmpty)
         inputs = self.inputs()
@@ -407,8 +407,8 @@ struct RollLabelLayersTests {
         let first = RollLabelSet(inputs(), size: size)
         labels.show(first, dim: 1, size: size, scale: 2)
         let layers = shown(labels)
-        #expect(layers.count == first.octaves.count + first.beats.count)
-        #expect(Set(layers.map(\.position)) == Set((first.octaves + first.beats).map(\.position)))
+        #expect(layers.count == first.beats.count)
+        #expect(Set(layers.map(\.position)) == Set(first.beats.map(\.position)))
         let strings = layers.map { $0.string as? String }
         let moved = RollLabelSet(inputs(now: 12.1), size: size)
         labels.show(moved, dim: 1, size: size, scale: 2)
@@ -434,7 +434,7 @@ struct RollLabelLayersTests {
         let content = try #require(window.contentView), view = try #require(roll(in: content))
         view.showLabels()
         let layer = try #require(view.layer), set = RollLabelSet(inputs, size: view.bounds.size)
-        let text = try #require(shown(view.labels).first), label = try #require(set.octaves.first)
+        let text = try #require(shown(view.labels).first), label = try #require(set.beats.first)
         #expect(text.string as? String == label.text)
         // By the view, and by the layers.
         let inView = view.convertToLayer(CGPoint(x: label.position.x, y: view.bounds.height - label.position.y))
@@ -448,12 +448,13 @@ struct RollLabelLayersTests {
     func hides() {
         let labels = RollLabelLayers()
         labels.show(RollLabelSet(inputs(), size: size), dim: 1, size: size, scale: 2)
-        let bright = shown(labels).map(\.opacity)
+        let bright = shown(labels)
+        labels.show(RollLabelSet(inputs(), size: size), dim: 0.3, size: size, scale: 2)
+        #expect(!bright.isEmpty && shown(labels).allSatisfy { $0.opacity == 0.3 })
         var closed = inputs()
         closed.isRollOpen = false
-        labels.show(RollLabelSet(closed, size: size), dim: 0.3, size: size, scale: 2)
-        #expect(shown(labels).map { $0.string as? String } == ["C3", "C4"])
-        #expect(zip(shown(labels).map(\.opacity), bright).allSatisfy { $0 < $1 })
+        labels.show(RollLabelSet(closed, size: size), dim: 1, size: size, scale: 2)
+        #expect(shown(labels).isEmpty)
     }
 
     @Test("a roll that does not draw does not move its texts")

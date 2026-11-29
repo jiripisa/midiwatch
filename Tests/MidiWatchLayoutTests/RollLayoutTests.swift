@@ -11,11 +11,11 @@ struct RollLayoutTests {
 
     /// 70 wide (7 white keys of 10), 100 tall, 10 seconds: 10 points per second.
     private func rising(window: Double = 10) -> RollLayout {
-        RollLayout(range: 60...71, size: CGSize(width: 70, height: 100), orientation: .rising, window: window)
+        RollLayout(keyboard: KeyboardLayout(range: 60...71, keyWidth: 10, orientation: .rising), size: CGSize(width: 70, height: 100), window: window)
     }
 
     private func sideways(window: Double = 10) -> RollLayout {
-        RollLayout(range: 60...71, size: CGSize(width: 100, height: 70), orientation: .leftToRight, window: window)
+        RollLayout(keyboard: KeyboardLayout(range: 60...71, keyWidth: 10, orientation: .leftToRight), size: CGSize(width: 100, height: 70), window: window)
     }
 
     @Test("the window is clamped to 2...32 seconds")
@@ -63,7 +63,7 @@ struct RollLayoutTests {
         let t = layout.trails(spans: [held, done], now: 10)
         #expect(t[0].rect == CGRect(x: 70, y: 60, width: 30, height: 10))
         #expect(t[1].rect == CGRect(x: 40, y: 0, width: 30, height: 10))
-        let keys = KeyboardLayout(range: 60...71, size: CGSize(width: 100, height: 70), orientation: .leftToRight)
+        let keys = KeyboardLayout(range: 60...71, keyWidth: 10, orientation: .leftToRight)
         #expect(t[0].rect.minY == keys.rect(for: 60).minY)
         #expect(t[0].rect.height == keys.rect(for: 60).height)
     }
@@ -72,7 +72,21 @@ struct RollLayoutTests {
     func lanes() {
         let span = NoteSpan(note: 61, channel: ch0, velocity: 1, start: 9, end: nil)
         let t = rising().trails(spans: [span], now: 10)
-        #expect(t[0].rect == CGRect(x: 7, y: 90, width: 6, height: 10))
+        // C# begins where C's tail ends, left of the middle between C and D.
+        let black = 10 * 13.7 / 23.5, tail = 10 - 2 * black / 3
+        #expect(abs(t[0].rect.minX - tail) < 1e-9 && abs(t[0].rect.width - black) < 1e-9)
+        #expect(t[0].rect.minY == 90 && t[0].rect.height == 10)
+    }
+
+    @Test("every lane is the extent of its key", arguments: RollOrientation.allCases)
+    func allLanes(orientation: RollOrientation) {
+        let layout = orientation == .rising ? rising() : sideways()
+        for note in 60...71 as ClosedRange<UInt8> {
+            let key = layout.keyboard.rect(for: note)
+            let trail = layout.trails(spans: [NoteSpan(note: note, channel: ch0, velocity: 1, start: 9, end: nil)], now: 10)[0].rect
+            #expect(orientation == .rising
+                ? trail.minX == key.minX && trail.width == key.width : trail.minY == key.minY && trail.height == key.height)
+        }
     }
 
     @Test("output order draws black keys after white keys")

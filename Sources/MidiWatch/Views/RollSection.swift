@@ -9,28 +9,45 @@ struct RollSection: View {
     let panel: PanelModel
     let section: SectionModel
 
-    static let rollHeight = 220.0
-    static let keyLength = 72.0
-    private static let sidewaysHeight = 260.0
-
     var body: some View {
         let isOpen = section.settings.rollOpen
         VStack(alignment: .leading, spacing: 4) {
-            RollView { [model, panel, section] in model.rollInputs(section, of: panel) }
-                .accessibilityLabel(isOpen ? "Keyboard and piano roll" : "Keyboard")
-                .overlay { if section.scrollLimit > 0, isOpen { RollDrag(section: section) } }
-                .frame(height: height)
-                .clipShape(.rect(cornerRadius: 6))
+            RollHeight(orientation: section.settings.view, isRollOpen: isOpen, range: section.range) {
+                RollView { [model, panel, section] in model.rollInputs(section, of: panel) }
+                    .accessibilityLabel(isOpen ? "Keyboard and piano roll" : "Keyboard")
+                    .overlay { if section.scrollLimit > 0, isOpen { RollDrag(section: section) } }
+                    .clipShape(shape)
+            }
             if isOpen {
                 ScrollBackSlider(section: section)
             }
         }
     }
 
-    private var height: Double {
-        let settings = section.settings
-        guard settings.rollOpen else { return Self.keyLength + RollFrames.glowMargin }
-        return settings.view == .rising ? Self.rollHeight + Self.keyLength + RollFrames.glowMargin : Self.sidewaysHeight
+    /// The corners of a keyboard are not round.
+    private var shape: UnevenRoundedRectangle {
+        let isOpen = section.settings.rollOpen, isSideways = isOpen && section.settings.view == .leftToRight
+        return UnevenRoundedRectangle(
+            topLeadingRadius: isOpen && !isSideways ? 6 : 0, bottomLeadingRadius: isSideways ? 0 : 6,
+            bottomTrailingRadius: 6, topTrailingRadius: isOpen ? 6 : 0
+        )
+    }
+}
+
+/// Gives the keyboard, with its roll, all of the width, and the height that follows from it.
+private struct RollHeight: Layout {
+
+    let orientation: RollOrientation
+    let isRollOpen: Bool
+    let range: RollRange
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.replacingUnspecifiedDimensions(by: CGSize(width: 400, height: 0)).width
+        return CGSize(width: width, height: RollFrames.height(width: width, orientation: orientation, isRollOpen: isRollOpen, range: range))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -51,7 +68,7 @@ private struct RollDrag: View {
                             start = from
                             let settings = section.settings
                             let frames = RollFrames(
-                                size: geometry.size, orientation: settings.view, isRollOpen: true, keyLength: RollSection.keyLength
+                                size: geometry.size, orientation: settings.view, isRollOpen: true, range: section.range
                             )
                             let isRising = settings.view == .rising
                             section.scroll(to: ScrollBack.dragged(

@@ -77,4 +77,35 @@ struct PanelLayoutTests {
         window.contentViewController = nil
         window.close()
     }
+
+    /// Of its only roll.
+    private func rollHeight(_ rig: Rig, width: Double) throws -> Double {
+        let panel = try #require(rig.panel()), section = try #require(rig.section(.channel(channel(0))))
+        let view = NSHostingView(rootView: RollSection(panel: panel, section: section).frame(width: width).environment(rig.model))
+        return Double(view.fittingSize.height)
+    }
+
+    @Test("The height of a roll follows its keys: their range and the width")
+    func heights() async throws {
+        let rig = Rig.running()
+        try await rig.send(noteOn(60), noteOff(60))
+        let key = SectionID.channel(channel(0))
+        rig.model.settings[portA][key].range = .full88
+        func closed(_ width: Double) -> Double { width / 52 * 150 / 23.5 }
+        // The row of names, the margin for the glow; the slider and its gap.
+        #expect(try abs(rollHeight(rig, width: 520) - closed(520) - 14) <= 1)
+        rig.model.settings[portA][key].rollOpen = true
+        #expect(try abs(rollHeight(rig, width: 520) - closed(520) - 220 - 8 - 22) <= 1)
+        #expect(try abs(rollHeight(rig, width: 876) - closed(876) - 220 - 8 - 22) <= 1)
+        rig.model.settings[portA][key].view = .leftToRight
+        #expect(try abs(rollHeight(rig, width: 520) - 260 - 22) <= 1)
+        rig.model.settings[portA][key].rollOpen = false
+        #expect(try abs(rollHeight(rig, width: 520) - closed(520) - 14) <= 1)
+        rig.model.settings[portA][key].range = .automatic
+        let before = try rollHeight(rig, width: 426)
+        try await rig.send(noteOn(71), noteOff(71), noteOn(48), noteOff(48))
+        #expect(try rollHeight(rig, width: 426) == before, "within the keys that are shown")
+        try await rig.send(noteOn(24))
+        #expect(try rollHeight(rig, width: 426) < before, "more and shorter keys")
+    }
 }

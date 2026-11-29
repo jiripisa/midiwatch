@@ -27,7 +27,7 @@ final class SectionModel: Identifiable {
     private(set) var content: SectionContent
     // The parts of `content` that some views need alone: the keys change far more often.
     private(set) var hasNotes = false
-    private(set) var playedNotes: ClosedRange<UInt8>?
+    private(set) var playedOctaves = PlayedOctaves()
     private(set) var knobs: [KnobState] = []
     private(set) var lastMovedKnob: KnobKey?
     private(set) var indicators: [ChannelIndicators] = []
@@ -61,7 +61,9 @@ final class SectionModel: Identifiable {
         isHidden = SectionRules.isHidden(id, settings, channelCount: channelCount)
         content = SectionContent(id, port, enabled: portSettings.enabledKinds)
         hasNotes = content.hasNotes
-        playedNotes = content.playedNotes
+        var octaves = playedOctaves
+        octaves.add(content.playedNotes)
+        playedOctaves = octaves
         knobs = content.knobs
         lastMovedKnob = content.lastMovedKnob
         indicators = content.indicators

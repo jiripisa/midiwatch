@@ -1,8 +1,9 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import Metal
 import MidiWatchCore
-import MidiWatchLayout
+@testable import MidiWatchLayout
 import Synchronization
 import Testing
 @testable import MidiWatch
@@ -20,19 +21,20 @@ struct RollRendererTests {
         RollScene(size: CGSize(width: width, height: height), scale: scale)
     }
 
-    /// Keys of 20 points at the bottom, 10 s in 200 points above them.
+    /// Keys of 17.2 points, 110 long, from x 14.7 to 135.3 at the bottom, 10 s in 200 points above them.
+    /// The middles of C, C sharp, E, F and G.
+    private let c = 23, cSharp = 30, e = 58, f = 75, g = 92
     private func inputs(_ change: (inout RollInputs) -> Void = { _ in }) -> RollInputs {
         var inputs = RollInputs()
         inputs.isRollOpen = true
-        inputs.keyRange = 60...71
-        inputs.keyLength = 100
+        inputs.range = .fixed(60...71)
         inputs.window = 10
         inputs.now = 20
         change(&inputs)
         return inputs
     }
 
-    private let size = CGSize(width: 140, height: 308)
+    private let size = CGSize(width: 150, height: 318)
 
     private func image(
         _ spans: [NoteSpan] = [], scale: CGFloat = 1, _ change: (inout RollInputs) -> Void = { _ in }
@@ -129,7 +131,7 @@ struct RollRendererTests {
         let key = ChannelKey(group: 3, channel: UInt8(channel))
         let image = image([span(64, 15, nil, 1, key)])
         let expected = Pixel(red: Int(readme[channel] >> 16), green: Int(readme[channel] >> 8 & 0xFF), blue: Int(readme[channel] & 0xFF))
-        #expect(image[50, 150].isClose(to: expected), "\(image[50, 150]) \(expected)")
+        #expect(image[e, 150].isClose(to: expected), "\(image[e, 150]) \(expected)")
     }
 
     private let readme = [
@@ -140,34 +142,34 @@ struct RollRendererTests {
     @Test("a soft note's trail is darker than a hard one's, and the softest still visible")
     func velocity() {
         let image = image([span(60, 15, nil, 0), span(64, 15, nil, 0.3), span(67, 15, nil, 1)])
-        let softest = image[10, 150], soft = image[50, 150], hard = image[90, 150]
+        let softest = image[c, 150], soft = image[e, 150], hard = image[g, 150]
         #expect(softest.sum < soft.sum && soft.sum < hard.sum)
-        #expect(softest.sum > image[135, 20].sum + 60)
+        #expect(softest.sum > image[130, 20].sum + 60)
         #expect(soft.isClose(to: Pixel(linear: Theme.channels[0].linear * 0.3)))
     }
 
     @Test("a key that does not sound is ivory or black")
     func unlitKeys() {
         let image = image()
-        #expect(image[10, 290].isClose(to: Pixel(Theme.whiteKey)))
-        #expect(image[20, 220].isClose(to: Pixel(Theme.blackKey)))
+        #expect(image[c, 290].isClose(to: Pixel(Theme.whiteKey)))
+        #expect(image[cSharp, 220].isClose(to: Pixel(Theme.blackKey)))
     }
 
     @Test("a sounding key has its channel's colour by its brightness; black keys stay on top of it")
     func litKeys() {
         let image = image { $0.keys = [sounding(60), sounding(64, channel2, 0.5)] }
-        #expect(image[10, 290].isClose(to: Pixel(Theme.channels[0])))
+        #expect(image[c, 290].isClose(to: Pixel(Theme.channels[0])))
         let ivory = Theme.whiteKey.linear
-        #expect(image[50, 290].isClose(to: Pixel(linear: ivory + (Theme.channels[1].linear - ivory) * 0.725)))
+        #expect(image[e, 290].isClose(to: Pixel(linear: ivory + (Theme.channels[1].linear - ivory) * 0.725)))
         // C sharp, over both its neighbours.
-        for x in [16, 20, 24] { #expect(image[x, 240].isClose(to: Pixel(Theme.blackKey)), "\(x)") }
+        for x in [27, 30, 33] { #expect(image[x, 240].isClose(to: Pixel(Theme.blackKey)), "\(x)") }
     }
 
     @Test("a soft note on a white key is clearly seen, in every colour, and a harder one more", arguments: 0..<16)
     func softKeys(channel: Int) {
         let key = ChannelKey(group: 0, channel: UInt8(channel))
         func difference(_ brightness: Double) -> Int {
-            let lit = image { $0.keys = [sounding(60, key, brightness)] }[10, 290], ivory = Pixel(Theme.whiteKey)
+            let lit = image { $0.keys = [sounding(60, key, brightness)] }[c, 290], ivory = Pixel(Theme.whiteKey)
             return abs(lit.red - ivory.red) + abs(lit.green - ivory.green) + abs(lit.blue - ivory.blue)
         }
         #expect(difference(0.2) >= 35, "\(difference(0.2))")
@@ -177,24 +179,94 @@ struct RollRendererTests {
     @Test("a sounding black key")
     func litBlackKey() {
         let image = image { $0.keys = [sounding(61)] }
-        #expect(image[20, 240].isClose(to: Pixel(Theme.channels[0])))
+        #expect(image[cSharp, 240].isClose(to: Pixel(Theme.channels[0])))
         // Its rim stays dark, also beside lit white keys.
-        for (x, y) in [(14, 240), (25, 240), (20, 261)] { #expect(image[x, y].isClose(to: Pixel(Theme.blackKey)), "\(x) \(y)") }
+        for (x, y) in [(25, 240), (34, 240), (30, 269)] { #expect(image[x, y].isClose(to: Pixel(Theme.blackKey)), "\(x) \(y)") }
     }
 
     @Test("a split key shows both colours", arguments: [60, 61] as [UInt8])
     func stripes(note: UInt8) {
         let image = image { $0.keys = [sounding(note, channel1), sounding(note, channel2)] }
-        let (left, right, y) = note == 60 ? (4, 14, 290) : (17, 23, 240)
+        let (left, right, y) = note == 60 ? (19, 28, 290) : (28, 32, 240)
         #expect(image[left, y].isClose(to: Pixel(Theme.channels[0])))
         #expect(image[right, y].isClose(to: Pixel(Theme.channels[1])))
+    }
+
+    /// The pixels of the name on the C key.
+    private func name(_ image: Offscreen.Image) -> [Pixel] { (297..<309).flatMap { y in (17..<30).map { image[$0, y] } } }
+
+    @Test("the name of an octave is on its key, dark on ivory; a sounding key covers it")
+    func keyName() {
+        let unlit = image()
+        #expect(name(unlit).contains { $0.sum < 400 })
+        let lit = name(image { $0.keys = [sounding(60)] })
+        #expect(lit.allSatisfy { $0.isClose(to: Pixel(Theme.channels[0])) })
+        // Nothing of it beside the key, nor on the next one.
+        #expect((200..<310).allSatisfy { y in (36..<45).allSatisfy { x in y < 272 || unlit[x, y].isClose(to: Pixel(Theme.whiteKey)) } })
+    }
+
+    @Test("a name in the roll is muted, and a trail draws over it", arguments: RollOrientation.allCases)
+    func rollName(orientation: RollOrientation) throws {
+        let size = CGSize(width: 426, height: RollFrames.height(width: 426, orientation: orientation, isRollOpen: true, range: .fixed(KeyboardLayout.full88)))
+        let inputs = inputs { $0.range = .fixed(KeyboardLayout.full88); $0.orientation = orientation; $0.window = 2 }
+        let frames = inputs.frames(size: size)
+        let place = try #require(RollLabels.octaves(frames).first { $0.note == 60 }?.rect)
+        let lane = frames.keyboard.rect(for: 60).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY).insetBy(dx: 1, dy: 1)
+        func pixels(_ spans: [NoteSpan], in rect: CGRect) -> [Pixel] {
+            let image = offscreen.image(RollScene(inputs, spans: spans, size: CGSize(width: 426, height: size.height.rounded(.up)), scale: 1))
+            return (Int(rect.minY.rounded(.up))..<Int(rect.maxY)).flatMap { y in (Int(rect.minX.rounded(.up))..<Int(rect.maxX)).map { image[$0, y] } }
+        }
+        let muted = pixels([], in: place)
+        #expect(muted.contains { $0.sum > 250 } && muted.allSatisfy { $0.sum <= Pixel(Theme.gridLine).sum + 6 })
+        let covered = orientation == .rising
+            ? CGRect(x: lane.minX, y: place.minY, width: lane.width, height: place.height) : CGRect(x: place.minX, y: lane.minY, width: place.width, height: lane.height)
+        #expect(pixels([span(60, 0, nil)], in: covered).allSatisfy { $0.isClose(to: Pixel(Theme.channels[0]), within: 3) })
+    }
+
+    @Test("only the corners that are given are round")
+    func someCorners() {
+        var scene = scene()
+        scene.trails = [RectInstance(CGRect(x: 20, y: 20, width: 20, height: 20), radius: 10, corners: [.bottomLeft], color: Theme.accent.linear)]
+        let image = offscreen.image(scene)
+        for (x, y) in [(20, 20), (39, 20), (39, 39)] { #expect(image[x, y].isClose(to: Pixel(Theme.accent)), "\(x) \(y)") }
+        #expect(image[20, 39].isClose(to: Pixel(Theme.background), within: 1))
+    }
+
+    @Test("the names fit into the sizes the layout counts with, and into their cells")
+    func nameSizes() {
+        for (index, text) in OctaveName.texts.enumerated() {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: NameAtlas.font()]))
+            let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)
+            let ink = CTLineGetImageBounds(line, context), size = OctaveName.size(UInt8(index * 12))
+            #expect(ink.width <= size.width && ink.height <= size.height, "\(text): \(ink)")
+            #expect(size.width + 2 <= NameAtlas.cell.width && size.height + 2 <= NameAtlas.cell.height)
+        }
+        #expect(OctaveName.texts.first == "C-1" && OctaveName.texts.last == "C9")
+    }
+
+    @Test("each name is in the middle of its own cell of the texture", arguments: [1.0, 2.0])
+    func atlas(scale: Double) throws {
+        let texture = try #require(NameAtlas.texture(Offscreen.device!, scale: scale))
+        let width = Int(NameAtlas.cell.width * scale), height = Int(NameAtlas.cell.height * scale)
+        #expect(texture.width == width * 11 && texture.height == height)
+        var bytes = [UInt8](repeating: 0, count: texture.width * height)
+        texture.getBytes(&bytes, bytesPerRow: texture.width, from: MTLRegionMake2D(0, 0, texture.width, height), mipmapLevel: 0)
+        for (index, text) in OctaveName.texts.enumerated() {
+            let columns = (0..<width).filter { x in (0..<height).contains { bytes[$0 * texture.width + index * width + x] > 60 } }
+            let rows = (0..<height).filter { y in (0..<width).contains { bytes[y * texture.width + index * width + $0] > 60 } }
+            let (left, right) = try (#require(columns.first), #require(columns.last))
+            #expect(abs(Double(left + right + 1) - Double(width)) <= 2.5, "\(text): \(columns)")
+            #expect(Double(right - left) <= (OctaveName.size(UInt8(index * 12)).width + 1) * scale, "\(text)")
+            #expect(try abs(Double(#require(rows.first) + #require(rows.last) + 1) - Double(height)) <= 2.5, "\(text): \(rows)")
+        }
     }
 
     @Test("a closed roll shows only the keyboard")
     func keyboardOnly() {
         let image = image([span(64, 15, nil)]) { $0.isRollOpen = false; $0.keys = [sounding(60)] }
-        #expect(image[50, 150].isClose(to: Pixel(Theme.whiteKey)))
-        #expect(image[10, 290].isClose(to: Pixel(Theme.channels[0])))
+        #expect(image[e, 80].isClose(to: Pixel(Theme.whiteKey)))
+        #expect(image[c, 80].isClose(to: Pixel(Theme.channels[0])))
+        #expect(image[e, 150].isClose(to: Pixel(Theme.background), within: 1))
     }
 
     @Test("grid lines: bars are brighter than beats, both brighter than the background")
@@ -210,9 +282,9 @@ struct RollRendererTests {
     func dim() {
         let spans = [span(64, 15, nil)]
         let image = image(spans) { $0.dim = 0.5; $0.keys = [sounding(60)] }
-        #expect(image[50, 150].isClose(to: Pixel(linear: Theme.channels[0].linear * 0.5)))
-        #expect(image[90, 290].isClose(to: Pixel(linear: Theme.whiteKey.linear * 0.5)))
-        #expect(image[10, 290].isClose(to: Pixel(linear: Theme.channels[0].linear * 0.5)))
+        #expect(image[e, 150].isClose(to: Pixel(linear: Theme.channels[0].linear * 0.5)))
+        #expect(image[g, 290].isClose(to: Pixel(linear: Theme.whiteKey.linear * 0.5)))
+        #expect(image[c, 290].isClose(to: Pixel(linear: Theme.channels[0].linear * 0.5)))
         #expect(image[130, 30].isClose(to: Pixel(Theme.background), within: 1))
     }
 
@@ -241,8 +313,8 @@ struct RollRendererTests {
     func glow() {
         func column(_ velocity: Double) -> [Int] {
             let image = image([span(64, 15, nil, velocity)])
-            // The trail ends at x 59, up from there.
-            return (59..<80).map { image[$0, 190].sum }
+            // The trail ends at x 65.4, up from there.
+            return (65..<86).map { image[$0, 190].sum }
         }
         let background = Pixel(Theme.background).sum
         let hard = column(1), soft = column(0.3)
@@ -258,18 +330,18 @@ struct RollRendererTests {
     func glowBelow() {
         // E and the F beside it, at full brightness.
         let image = image([span(64, 15, nil), span(65, 15, nil, 1, channel2)]) { $0.keys = [sounding(64), sounding(65, channel2)] }
-        for x in [44, 50, 55] { #expect(image[x, 150].isClose(to: Pixel(Theme.channels[0])), "\(x)") }
-        for x in [64, 70, 75] { #expect(image[x, 150].isClose(to: Pixel(Theme.channels[1])), "\(x)") }
-        for x in [44, 50, 55] { #expect(image[x, 290].isClose(to: Pixel(Theme.channels[0])), "\(x)") }
+        for x in [52, 58, 64] { #expect(image[x, 150].isClose(to: Pixel(Theme.channels[0])), "\(x)") }
+        for x in [69, 75, 81] { #expect(image[x, 150].isClose(to: Pixel(Theme.channels[1])), "\(x)") }
+        for x in [52, 58, 64] { #expect(image[x, 290].isClose(to: Pixel(Theme.channels[0])), "\(x)") }
         // The G beside the F does not sound.
-        #expect(image[84, 290].isClose(to: Pixel(Theme.whiteKey)))
+        #expect(image[g, 290].isClose(to: Pixel(Theme.whiteKey)))
     }
 
     @Test("a sounding key glows below its front edge, an unlit one does not")
     func keyGlow() {
         let image = image { $0.keys = [sounding(60)] }
-        #expect(image[10, 302].sum > Pixel(Theme.background).sum + 20)
-        #expect(image[130, 302].isClose(to: Pixel(Theme.background), within: 1))
+        #expect(image[c, 312].sum > Pixel(Theme.background).sum + 20)
+        #expect(image[130, 312].isClose(to: Pixel(Theme.background), within: 1))
     }
 
     @Test("an instance outside the area does not smear into it")
@@ -298,11 +370,11 @@ struct RollRendererTests {
         let spans = [span(64, 15, nil)]
         let single = image(spans), double = image(spans, scale: 2)
         #expect(double.width == single.width * 2 && double.height == single.height * 2)
-        for (x, y) in [(50, 150), (10, 290), (20, 220), (130, 30)] {
+        for (x, y) in [(e, 150), (c, 290), (cSharp, 220), (130, 30)] {
             #expect(double[x * 2, y * 2].isClose(to: single[x, y]) && double[x * 2 + 1, y * 2 + 1].isClose(to: single[x, y]))
         }
         // The line of a bar is 1 point: 2 pixels.
-        let line = (0..<60).filter { double[140, 210 + $0].sum > Pixel(Theme.background).sum + 60 }
+        let line = (0..<60).filter { double[260, 210 + $0].sum > Pixel(Theme.background).sum + 60 }
         #expect(line.count == 2, "\(line)")
     }
 
@@ -339,7 +411,7 @@ struct RollRendererTests {
     static func busyScene() -> (inputs: RollInputs, spans: [NoteSpan]) {
         var inputs = RollInputs()
         inputs.isRollOpen = true
-        inputs.keyRange = KeyboardLayout.full128
+        inputs.range = .fixed(KeyboardLayout.full128)
         inputs.window = 32
         inputs.now = 100
         let spans = (0..<5000).map { i in
@@ -395,7 +467,7 @@ struct RollRendererTests {
         clock.start(at: 90)
         for tick in 0..<480 { clock.tick(at: 90 + Double(tick) / 48) }
         var base = RollInputs()
-        base.keyRange = 48...83
+        base.range = .fixed(48...83)
         base.isRollOpen = true
         base.now = 100
         base.grid = clock
@@ -408,11 +480,11 @@ struct RollRendererTests {
         }
         let wide = CGSize(width: 560, height: 380)
         write("rising", wide)
-        write("left-to-right", wide) { $0.orientation = .leftToRight; $0.keyLength = 56 }
+        write("left-to-right", wide) { $0.orientation = .leftToRight }
         write("keyboard", CGSize(width: 560, height: 100)) { $0.isRollOpen = false }
         write("dimmed", wide) { $0.dim = Theme.dimmed }
         write("scrolled-back", wide) { $0.scrollBack = 4; $0.keys = [] }
-        write("seconds-88-keys", CGSize(width: 900, height: 300)) { $0.grid = nil; $0.keyRange = KeyboardLayout.full88 }
+        write("seconds-88-keys", CGSize(width: 900, height: 300)) { $0.grid = nil; $0.range = .fixed(KeyboardLayout.full88) }
         let busy = Self.busyScene()
         offscreen.image(RollScene(busy.inputs, spans: busy.spans, size: CGSize(width: 1920, height: 1080), scale: 1))
             .writePNG(directory.appending(path: "busy.png"))

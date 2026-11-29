@@ -6,79 +6,186 @@ import MidiWatchCore
 @Suite("RollLabels")
 struct RollLabelsTests {
 
-    @Test("rising: the keys are at the bottom above the glow margin, the roll over them")
+    private static let ranges: [RollRange] = [
+        .fixed(KeyboardLayout.full88), .fixed(KeyboardLayout.full128), .automatic(PlayedOctaves(60...60)), .automatic(PlayedOctaves(0...127)),
+        .automatic(PlayedOctaves(30...60)), .fixed(48...71),
+    ]
+    private static let longest = KeyboardLayout.maximumKeyLength, widest = longest * 23.5 / 150
+
+    /// In a view of the height it asks for.
+    private func frames(_ range: RollRange, width: CGFloat, _ orientation: RollOrientation = .rising, isRollOpen: Bool = true) -> RollFrames {
+        let height = RollFrames.height(width: width, orientation: orientation, isRollOpen: isRollOpen, range: range)
+        return RollFrames(size: CGSize(width: width, height: height), orientation: orientation, isRollOpen: isRollOpen, range: range)
+    }
+
+    private func isClose(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 1e-6 }
+
+    // MARK: Frames
+
+    @Test("rising: the keyboard is as wide as the section, its length follows, the roll over it has 220 points")
     func risingFrames() {
-        let frames = RollFrames(size: CGSize(width: 300, height: 200), orientation: .rising, isRollOpen: true, keyLength: 60)
-        #expect(frames.keys == CGRect(x: 0, y: 132, width: 300, height: 60))
-        #expect(frames.roll == CGRect(x: 0, y: 0, width: 300, height: 132))
+        let frames = frames(.fixed(KeyboardLayout.full88), width: 520)
+        let length = 10 * 150 / 23.5 as CGFloat
+        #expect(isClose(frames.size.height, 220 + length + RollFrames.glowMargin))
+        #expect(isClose(frames.keys.minX, 0) && isClose(frames.keys.width, 520))
+        #expect(isClose(frames.keys.minY, 220) && isClose(frames.keys.height, length))
+        #expect(frames.roll.map { isClose($0.height, 220) && $0.minY == 0 && $0.minX == frames.keys.minX && $0.width == frames.keys.width } == true)
+        #expect(frames.keyboard.keyWidth == 10)
     }
 
-    @Test("left to right: the keys are on the left, the roll fills the rest")
-    func sidewaysFrames() {
-        let frames = RollFrames(size: CGSize(width: 300, height: 200), orientation: .leftToRight, isRollOpen: true, keyLength: 50)
-        #expect(frames.keys == CGRect(x: 0, y: 0, width: 50, height: 200))
-        #expect(frames.roll == CGRect(x: 50, y: 0, width: 250, height: 200))
-    }
-
-    @Test("a closed roll leaves everything to the keys", arguments: RollOrientation.allCases)
-    func closedFrames(orientation: RollOrientation) {
-        let frames = RollFrames(size: CGSize(width: 300, height: 80), orientation: orientation, isRollOpen: false, keyLength: 50)
-        #expect(frames.roll == nil)
-        #expect(frames.keys == CGRect(x: 0, y: 0, width: 300, height: orientation == .rising ? 72 : 80))
-    }
-
-    @Test("too little room never gives a negative size", arguments: RollOrientation.allCases)
-    func tinyFrames(orientation: RollOrientation) throws {
-        let frames = RollFrames(size: CGSize(width: 4, height: 4), orientation: orientation, isRollOpen: true, keyLength: 50)
+    @Test("left to right: the keyboard is as high as the roll, its width follows, the roll takes the rest")
+    func sidewaysFrames() throws {
+        let frames = frames(.fixed(KeyboardLayout.full88), width: 500, .leftToRight)
+        let length = 5 * 150 / 23.5 as CGFloat
+        #expect(frames.size.height == 260)
+        #expect(frames.keys.minX == 0 && isClose(frames.keys.width, length) && isClose(frames.keys.minY, 0) && isClose(frames.keys.height, 260))
         let roll = try #require(frames.roll)
-        #expect(frames.keys.size.width >= 0 && frames.keys.size.height >= 0)
-        #expect(roll.size.width >= 0 && roll.size.height >= 0)
+        #expect(isClose(roll.minX, length) && isClose(roll.maxX, 500) && roll.minY == frames.keys.minY && roll.height == frames.keys.height)
     }
 
-    @Test("every C in the range is named, 60 is C4")
-    func octaves() {
-        let frame = CGRect(x: 5, y: 100, width: 140, height: 60)
-        let keyboard = KeyboardLayout(range: 48...71, size: frame.size, orientation: .rising)
-        let labels = RollLabels.octaves(keyboard, in: frame)
-        #expect(labels.map(\.text) == ["C3", "C4"])
-        #expect(labels.map(\.position) == [CGPoint(x: 10, y: 150), CGPoint(x: 80, y: 150)])
+    @Test("a closed roll is a horizontal keyboard in both views")
+    func closedFrames() {
+        for range in Self.ranges {
+            let one = frames(range, width: 426, .rising, isRollOpen: false), other = frames(range, width: 426, .leftToRight, isRollOpen: false)
+            #expect(one == other && one.orientation == .rising && one.roll == nil)
+            #expect(isClose(one.keys.width, min(426, one.keys.width)) && one.keys.minY == 0)
+            #expect(one.size.height - one.keys.height >= RollFrames.glowMargin)
+        }
     }
 
-    @Test("left to right the names are at the keys' roll end, low ones at the bottom")
-    func octavesSideways() {
-        let frame = CGRect(x: 0, y: 0, width: 60, height: 140)
-        let keyboard = KeyboardLayout(range: 48...71, size: frame.size, orientation: .leftToRight)
-        #expect(RollLabels.octaves(keyboard, in: frame).map(\.position) == [CGPoint(x: 48, y: 135), CGPoint(x: 48, y: 65)])
+    @Test(
+        "the keyboard never stretches, whatever the room; its keys are at most 110 points long", arguments: ranges,
+        [CGSize(width: 4, height: 4), CGSize(width: 400, height: 90), CGSize(width: 90, height: 400), CGSize(width: 3000, height: 300), CGSize(width: 876, height: 900)]
+    )
+    func neverStretches(range: RollRange, size: CGSize) {
+        for orientation in RollOrientation.allCases {
+            for isRollOpen in [true, false] {
+                let frames = RollFrames(size: size, orientation: orientation, isRollOpen: isRollOpen, range: range)
+                let keyboard = frames.keyboard
+                #expect(isClose(keyboard.size.width, frames.keys.width) && isClose(keyboard.size.height, frames.keys.height))
+                #expect(CGRect(origin: .zero, size: size).insetBy(dx: -1e-6, dy: -1e-6).contains(frames.keys))
+                #expect(keyboard.keyWidth >= 0 && keyboard.keyWidth <= Self.widest + 1e-9)
+                if let roll = frames.roll { #expect(roll.width >= 0 && roll.height >= 0) }
+            }
+        }
     }
 
-    private func octaves(_ range: ClosedRange<UInt8>, _ length: CGFloat, _ orientation: RollOrientation) -> [String] {
-        let size = orientation == .rising ? CGSize(width: length, height: 60) : CGSize(width: 72, height: length)
-        let keyboard = KeyboardLayout(range: range, size: size, orientation: orientation)
-        return RollLabels.octaves(keyboard, in: CGRect(origin: .zero, size: size)).map(\.text)
+    @Test("in a very wide panel keyboard and roll are centred", arguments: [KeyboardLayout.full88, KeyboardLayout.full128])
+    func centred(notes: ClosedRange<UInt8>) throws {
+        let frames = frames(.fixed(notes), width: 2000)
+        #expect(isClose(frames.keys.height, 110) && isClose(frames.keys.midX, 1000))
+        #expect(isClose(frames.keys.width, Self.widest * CGFloat(KeyboardLayout.whiteKeys(in: notes))))
+        let roll = try #require(frames.roll)
+        #expect(roll.minX == frames.keys.minX && roll.width == frames.keys.width)
+        #expect(self.frames(.fixed(notes), width: 2000, isRollOpen: false).keys.minX == frames.keys.minX)
+    }
+
+    @Test("the height depends on the range and the width only, and follows the keys")
+    func heights() {
+        func height(_ range: RollRange, _ width: CGFloat, _ orientation: RollOrientation, _ isOpen: Bool) -> CGFloat {
+            RollFrames.height(width: width, orientation: orientation, isRollOpen: isOpen, range: range)
+        }
+        #expect(isClose(height(.fixed(KeyboardLayout.full88), 520, .rising, true), 220 + 1500 / 23.5 + 8))
+        #expect(isClose(height(.fixed(KeyboardLayout.full88), 5000, .rising, true), 220 + 110 + 8))
+        #expect(height(.fixed(KeyboardLayout.full88), 520, .leftToRight, true) == 260)
+        // With names on the keys, and with a row for them below.
+        #expect(isClose(height(.automatic(PlayedOctaves(60...60)), 426, .rising, false), 426.0 / 28 * 150 / 23.5 + 8))
+        #expect(isClose(height(.fixed(KeyboardLayout.full88), 520, .leftToRight, false), 1500 / 23.5 + 14))
+        #expect(isClose(height(.fixed(48...71), 0, .rising, true), 228))
+        // As asked while SwiftUI looks for the limits.
+        #expect(isClose(height(.automatic(PlayedOctaves(60...60)), .infinity, .rising, true), 338))
+    }
+
+    // MARK: Names of the octaves
+
+    /// All that names may be in.
+    private static let rooms: [(range: RollRange, width: CGFloat, orientation: RollOrientation, isRollOpen: Bool)] = ranges.flatMap { range in
+        stride(from: 60, through: 1500, by: 47).flatMap { width in
+            [(range, CGFloat(width), .rising, true), (range, CGFloat(width), .leftToRight, true), (range, CGFloat(width), .rising, false)]
+        }
+    }
+
+    @Test("a name is on the free front part of its own key, or outside of all keys, never cut, never on another name")
+    func names() {
+        var onKeys = 0, outside = 0
+        for room in Self.rooms {
+            let frames = frames(room.range, width: room.width, room.orientation, isRollOpen: room.isRollOpen), keyboard = frames.keyboard
+            let names = RollLabels.octaves(frames)
+            for (index, name) in names.enumerated() {
+                #expect(name.note % 12 == 0 && name.text == "C\(Int(name.note) / 12 - 1)")
+                let key = keyboard.rect(for: name.note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY)
+                #expect(CGRect(origin: .zero, size: frames.size).contains(name.rect), "\(name) is cut in \(room)")
+                if name.isOnKey {
+                    onKeys += 1
+                    #expect(key.contains(name.rect), "\(name) in \(room)")
+                    let black = keyboard.rect(for: name.note + 1).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY)
+                    #expect(!black.intersects(name.rect))
+                } else {
+                    outside += 1
+                    #expect(!frames.keys.intersects(name.rect), "\(name) in \(room)")
+                    if let roll = frames.roll { #expect(roll.contains(name.rect)) }
+                }
+                // It is beside its own key, not another.
+                let isRising = frames.orientation == .rising
+                #expect(isRising ? key.minX <= name.rect.midX && name.rect.midX <= key.maxX : key.minY <= name.rect.midY && name.rect.midY <= key.maxY)
+                for other in names[(index + 1)...] { #expect(!other.rect.insetBy(dx: -1, dy: -1).intersects(name.rect)) }
+            }
+        }
+        #expect(onKeys > 100 && outside > 100)
+    }
+
+    private func texts(_ range: RollRange, width: CGFloat, _ orientation: RollOrientation, isRollOpen: Bool = true) -> [String] {
+        RollLabels.octaves(frames(range, width: width, orientation, isRollOpen: isRollOpen)).map { $0.text + ($0.isOnKey ? "" : " outside") }
+    }
+
+    @Test("which names there are, and where; note 60 is C4")
+    func places() {
+        let one = RollRange.automatic(PlayedOctaves(60...60)), wide = RollRange.automatic(PlayedOctaves(24...107))
+        // Keys of 15, 12 and 5 points.
+        #expect(texts(one, width: 426, .rising) == ["C3", "C4", "C5", "C6"])
+        #expect(texts(one, width: 426, .leftToRight) == ["C3", "C4", "C5"])
+        #expect(texts(wide, width: 426, .leftToRight) == (1...7).map { "C\($0) outside" })
+        #expect(texts(wide, width: 426, .rising) == (1...7).map { "C\($0) outside" })
+        #expect(texts(.fixed(KeyboardLayout.full88), width: 426, .rising) == (1...8).map { "C\($0) outside" })
+        #expect(texts(.fixed(KeyboardLayout.full88), width: 426, .rising, isRollOpen: false) == (1...8).map { "C\($0) outside" })
+        #expect(texts(.fixed(KeyboardLayout.full88), width: 426, .leftToRight) == (1...7).map { "C\($0) outside" }, "C8 would be among the beat numbers")
+        #expect(texts(.fixed(KeyboardLayout.full128), width: 426, .rising).count == 10)
+        #expect(texts(one, width: 426, .leftToRight, isRollOpen: false) == ["C3", "C4", "C5", "C6"])
     }
 
     @Test("crowded names are thinned evenly, C4 stays")
-    func thinnedOctaves() {
-        // 88 keys, 260 pt high: an octave is 35 pt, a key 5 pt.
-        #expect(octaves(21...108, 260, .leftToRight) == ["C2", "C4", "C6"])
-        #expect(octaves(0...127, 260, .leftToRight) == ["C0", "C2", "C4", "C6", "C8"])
-        #expect(octaves(48...71, 260, .leftToRight) == ["C3", "C4"])
-        #expect(octaves(36...83, 260, .leftToRight) == ["C2", "C3", "C4", "C5"], "keys of 9 pt")
-        #expect(octaves(0...127, 396, .rising) == ["C0", "C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"], "the lowest key is at the edge")
-        #expect(octaves(0...127, 150, .rising) == ["C0", "C2", "C4", "C6", "C8"])
-        #expect(octaves(60...71, 100, .rising) == ["C4"])
-        #expect(octaves(60...71, 0, .rising) == [])
+    func thinnedNames() {
+        #expect(texts(.fixed(KeyboardLayout.full128), width: 120, .rising) == ["C0", "C2", "C4", "C6", "C8"].map { $0 + " outside" })
     }
 
-    @Test("a name that the edge would cut is left out")
-    func cutOctaves() {
-        // C8 is the highest of 88 keys, a key of 3 pt.
-        #expect(octaves(21...108, 150, .leftToRight).last != "C8")
-        #expect(octaves(48...71, 260, .leftToRight).first == "C3")
+    @Test("no names without room", arguments: RollOrientation.allCases)
+    func noSize(orientation: RollOrientation) {
+        for size in [CGSize.zero, CGSize(width: 3, height: 3)] {
+            #expect(RollLabels.octaves(RollFrames(size: size, orientation: orientation, isRollOpen: true, range: Self.ranges[0])).isEmpty)
+        }
     }
+
+    @Test("a beat number never lies on a name", arguments: ranges, RollOrientation.allCases)
+    func beatsAndNames(range: RollRange, orientation: RollOrientation) {
+        for width in [426, 598, 876] as [CGFloat] {
+            let frames = frames(range, width: width, orientation), roll = frames.roll!
+            let layout = RollLayout(keyboard: frames.keyboard, size: roll.size, window: 8), names = RollLabels.octaves(frames)
+            for step in 0..<480 {
+                let line = GridLine(time: 12 + Double(step) / 60, strength: 1, beat: 1)
+                for beat in RollLabels.beats([line], layout, now: 20, in: roll, names: names) {
+                    let rect = CGRect(x: beat.position.x - 4, y: beat.position.y - 6, width: 8, height: 12)
+                    for name in names { #expect(!name.rect.intersects(rect), "\(name) and \(beat)") }
+                }
+            }
+        }
+    }
+
+    // MARK: Beats
 
     private func layout(_ orientation: RollOrientation) -> RollLayout {
-        RollLayout(range: 60...71, size: CGSize(width: 100, height: 100), orientation: orientation, window: 10)
+        RollLayout(
+            keyboard: KeyboardLayout(range: 60...71, keyWidth: 100 / 7, orientation: orientation), size: CGSize(width: 100, height: 100), window: 10
+        )
     }
 
     @Test("a time's place in the roll")
@@ -149,7 +256,7 @@ struct RollLabelsTests {
     func steadyNumbers(roll: Roll, jitter: Double) {
         let isRising = roll.orientation == .rising
         let size = isRising ? CGSize(width: 400, height: roll.extent) : CGSize(width: roll.extent, height: 260)
-        let layout = RollLayout(range: 48...71, size: size, orientation: roll.orientation, window: roll.window)
+        let layout = RollLayout(keyboard: KeyboardLayout(range: 48...71, keyWidth: 10, orientation: roll.orientation), size: size, window: roll.window)
         var clock = ClockTracker(), tick = 0
         clock.start(at: 0)
         // Some beats into a chunk of the clock's history, and over its end.

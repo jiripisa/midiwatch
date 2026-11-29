@@ -2,23 +2,20 @@ import AppKit
 import MidiWatchLayout
 import QuartzCore
 
-/// The texts of a keyboard with its roll in one frame.
+/// The texts over a roll in one frame.
 struct RollLabelSet: Equatable {
 
-    let octaves: [RollLabel]
     let beats: [RollLabel]
 
     init(_ inputs: RollInputs, size: CGSize) {
         let frames = inputs.frames(size: size)
-        let keyboard = KeyboardLayout(range: inputs.keyRange, size: frames.keys.size, orientation: inputs.orientation)
-        octaves = RollLabels.octaves(keyboard, in: frames.keys)
         guard let roll = frames.roll, inputs.grid != nil else {
             beats = []
             return
         }
-        let layout = RollLayout(range: inputs.keyRange, size: roll.size, orientation: inputs.orientation, window: inputs.window)
+        let layout = RollLayout(keyboard: frames.keyboard, size: roll.size, window: inputs.window)
         let lines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: inputs.shownNow)
-        beats = RollLabels.beats(lines, layout, now: inputs.shownNow, in: roll)
+        beats = RollLabels.beats(lines, layout, now: inputs.shownNow, in: roll, names: RollLabels.octaves(frames))
     }
 }
 
@@ -29,7 +26,6 @@ final class RollLabelLayers {
 
     /// Lies over the roll.
     let layer = CALayer()
-    private var octaves: [CATextLayer] = []
     private var beats: [CATextLayer] = []
     private var shown: RollLabelSet?
     private var shownDim: Double?
@@ -49,27 +45,26 @@ final class RollLabelLayers {
         CATransaction.setDisableActions(true)
         layer.contentsScale = scale
         layer.frame = CGRect(origin: .zero, size: size)
-        show(labels.octaves, in: &octaves, weight: .semibold, Theme.blackKey, opacity: 0.7 * max(dim, 0.6))
-        show(labels.beats, in: &beats, weight: .regular, Theme.gridLine, opacity: dim)
+        show(labels.beats, opacity: dim)
         CATransaction.commit()
         shown = labels
         shownDim = dim
     }
 
-    private func show(_ labels: [RollLabel], in layers: inout [CATextLayer], weight: NSFont.Weight, _ color: ThemeColor, opacity: Double) {
-        while layers.count < labels.count {
+    private func show(_ labels: [RollLabel], opacity: Double) {
+        while beats.count < labels.count {
             let text = CATextLayer()
-            text.font = NSFont.systemFont(ofSize: 10, weight: weight)
+            text.font = NSFont.systemFont(ofSize: 10, weight: .regular)
             text.fontSize = 10
             text.alignmentMode = .center
-            text.foregroundColor = NSColor(color.color).cgColor
+            text.foregroundColor = NSColor(Theme.gridLine.color).cgColor
             text.bounds.size = Self.size
             // Drawing the text comes later, out of the transaction, and would fade from one to the other.
             text.actions = Self.noActions
             layer.addSublayer(text)
-            layers.append(text)
+            beats.append(text)
         }
-        for (index, text) in layers.enumerated() {
+        for (index, text) in beats.enumerated() {
             guard index < labels.count else {
                 text.isHidden = true
                 continue

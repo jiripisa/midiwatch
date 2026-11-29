@@ -1,5 +1,6 @@
 import Foundation
 import MidiWatchCore
+import MidiWatchLayout
 import Testing
 @testable import MidiWatch
 
@@ -31,12 +32,22 @@ struct PanelTests {
         try await rig.send(noteOn(60))
         let panel = try #require(rig.panel()), section = try section(rig)
         var inputs = rig.model.rollInputs(section, of: panel)
-        #expect(inputs.isRollOpen && inputs.orientation == .leftToRight && inputs.window == 16 && inputs.keyRange == 21...108)
+        #expect(inputs.isRollOpen && inputs.orientation == .leftToRight && inputs.window == 16 && inputs.range == .fixed(21...108))
         #expect(inputs.keys.map(\.note) == [60] && inputs.source != nil && inputs.isLive && inputs.dim == 1)
         rig.model.settings[portA][one].rollOpen = false
         rig.model.settings[portA][one].range = .automatic
         inputs = rig.model.rollInputs(section, of: panel)
-        #expect(!inputs.isRollOpen && inputs.orientation == .rising && inputs.keyRange == 60...83)
+        #expect(!inputs.isRollOpen && inputs.frames(size: CGSize(width: 400, height: 100)).orientation == .rising)
+        #expect(inputs.range == .automatic(PlayedOctaves(60...60)))
+        // In the order they were played in.
+        try await rig.send(noteOn(50), noteOff(50))
+        try await rig.send(noteOn(90))
+        var played = PlayedOctaves(60...60)
+        played.add(50...60)
+        played.add(50...90)
+        #expect(rig.model.rollInputs(section, of: panel).range == .automatic(played))
+        rig.model.settings[portA][one].range = .full88
+        #expect(section.range == .fixed(21...108), "the notes do not matter")
     }
 
     @Test("A muted section, a muted panel and an offline one are dim; the muted ones are not live")
@@ -170,11 +181,11 @@ struct PanelTests {
         let rig = Rig.running()
         try await rig.send(noteOn(60), cc(74, 5), cc(1, 2), 0x20E0_0048)
         let section = try section(rig)
-        #expect(section.hasNotes && section.playedNotes == 60...60 && section.lastMovedKnob?.control == .cc(1))
+        #expect(section.hasNotes && section.playedOctaves == PlayedOctaves(60...60) && section.lastMovedKnob?.control == .cc(1))
         #expect(section.knobs == section.content.knobs && section.indicators == section.content.indicators)
         #expect(section.indicators.map { $0.pitchBend.map(Formatting.pitchBend) } == ["+1024"])
         rig.model.settings[portA].enabledKinds = [.program, .controllers]
-        #expect(!section.hasNotes && section.playedNotes == nil && section.indicators.isEmpty && section.knobs.count == 2)
+        #expect(!section.hasNotes && section.playedOctaves == PlayedOctaves() && section.indicators.isEmpty && section.knobs.count == 2)
     }
 
     @Test("A panel has a status only when there is something to say")

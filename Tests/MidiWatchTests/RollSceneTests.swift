@@ -19,13 +19,14 @@ func isClose(_ a: SIMD4<Float>, _ b: SIMD4<Float>) -> Bool {
 @Suite("RollScene")
 struct RollSceneTests {
 
-    /// 7 white keys of 10 points, 50 long; a roll of 100 points for 10 s above them.
-    private let size = CGSize(width: 70, height: 158)
+    /// Of keys 10 points wide.
+    private static let keyLength = 1500 / 23.5, blackWidth = 137 / 23.5
+    /// 7 white keys of 10 points; a roll of 100 points for 10 s above them.
+    private let size = CGSize(width: 70, height: 100 + keyLength + 8)
     private func inputs(_ change: (inout RollInputs) -> Void = { _ in }) -> RollInputs {
         var inputs = RollInputs()
         inputs.isRollOpen = true
-        inputs.keyRange = 60...71
-        inputs.keyLength = 50
+        inputs.range = .fixed(60...71)
         inputs.window = 10
         inputs.now = 20
         change(&inputs)
@@ -40,6 +41,10 @@ struct RollSceneTests {
         NoteSpan(note: note, channel: channel1, velocity: velocity, start: start, end: end)
     }
 
+    private func expect(_ instances: [RectInstance], _ rects: [CGRect]) {
+        #expect(instances.map(\.rect) == rects.map { RectInstance($0, color: .zero).rect })
+    }
+
     @Test("the exact rectangles of a small scene")
     func smallScene() {
         let scene = scene([span(60, 15, nil), span(61, 12, 14, 0.5)]) { $0.keys = [sounding(60), sounding(61, channel2, 0.5)] }
@@ -47,13 +52,16 @@ struct RollSceneTests {
         // Whole seconds from 10 to 20: the line of a second is 1 point thick.
         #expect(scene.gridLines.map(\.rect) == (0...10).map { CGRect(x: 0, y: Double($0) * 10 - 0.5, width: 70, height: 1) })
         // A margin of 1 point at both sides of a trail.
-        #expect(scene.trails.map(\.rect) == [CGRect(x: 1, y: 50, width: 8, height: 50), CGRect(x: 7.6, y: 20, width: 4.8, height: 20)]
-            .map { rect in RectInstance(rect, color: .zero).rect })
-        #expect(scene.whiteKeys.map(\.rect) == (0..<7).map { CGRect(x: Double($0) * 10, y: 100, width: 9, height: 50) })
-        #expect(scene.blackKeys.map(\.rect) == [7, 17, 37, 47, 57].map { CGRect(x: $0, y: 100, width: 6, height: 31) })
-        #expect(scene.litWhiteKeys.map(\.rect) == [CGRect(x: 0, y: 100, width: 9, height: 50)])
+        #expect(scene.trails.map(\.rect) == [CGRect(x: 1, y: 50, width: 8, height: 50)]
+            + [CGRect(x: 10 - (2.0 / 3 - 0.1) * Self.blackWidth, y: 20, width: 0.8 * Self.blackWidth, height: 20)].map { rect in RectInstance(rect, color: .zero).rect })
+        // In pixels of 1 point; but the gaps are 8 % of a key.
+        expect(scene.whiteKeys, (0..<7).map { CGRect(x: Double($0) * 10, y: 100, width: 9.2, height: 64) })
+        expect(scene.blackKeys, [(6, 6), (18, 6), (36, 5), (47, 6), (59, 5)].map { CGRect(x: $0.0, y: 100, width: $0.1, height: 40) })
+        expect(scene.litWhiteKeys, [CGRect(x: 0, y: 100, width: 9.2, height: 64)])
         // A dark rim of 1 point stays around it.
-        #expect(scene.litBlackKeys.map(\.rect) == [CGRect(x: 8, y: 101, width: 4, height: 29)])
+        expect(scene.litBlackKeys, [CGRect(x: 7, y: 101, width: 4, height: 38)])
+        // Too narrow for the name.
+        #expect(scene.keyNames.isEmpty && scene.names.map(\.parameters.w) == [5])
     }
 
     @Test("trails have the channel's colour scaled by the velocity, and glow with it")
@@ -86,7 +94,7 @@ struct RollSceneTests {
     @Test("a key of several channels has a stripe for each, within the key")
     func stripes() throws {
         let lit = scene { $0.keys = [sounding(60, channel1), sounding(60, channel2)] }.litWhiteKeys
-        #expect(lit.map(\.rect) == [CGRect(x: 0, y: 100, width: 5, height: 50), CGRect(x: 5, y: 100, width: 4, height: 50)])
+        expect(lit, [CGRect(x: 0, y: 100, width: 5, height: 64), CGRect(x: 5, y: 100, width: 4, height: 64)])
         try #require(lit.count == 2)
         #expect(isClose(lit[0].color, Theme.channels[0].linear) && isClose(lit[1].color, Theme.channels[1].linear))
     }
@@ -129,7 +137,7 @@ struct RollSceneTests {
             let scene = RollScene(
                 inputs {
                     $0.orientation = orientation
-                    $0.keyRange = KeyboardLayout.full128
+                    $0.range = .fixed(KeyboardLayout.full128)
                     $0.keys = (0..<128).flatMap { note in (0..<16).map { sounding(note, ChannelKey(group: 0, channel: $0)) } }
                 },
                 spans: [span(60, 15, nil), span(61, 19.99, 20)], size: size, scale: scale
@@ -145,20 +153,23 @@ struct RollSceneTests {
     func keyboardOnly() {
         let scene = scene([span(60, 15, nil)]) { $0.isRollOpen = false; $0.keys = [sounding(60)] }
         #expect(scene.trails.isEmpty && scene.gridLines.isEmpty)
-        #expect(scene.whiteKeys.first?.rect == CGRect(x: 0, y: 0, width: 9, height: 150))
+        // It is not stretched.
+        expect([scene.whiteKeys[0]], [CGRect(x: 0, y: 0, width: 9.2, height: 64)])
         #expect(scene.litWhiteKeys.count == 1)
+        let sideways = self.scene([span(60, 15, nil)]) { $0.isRollOpen = false; $0.keys = [sounding(60)]; $0.orientation = .leftToRight }
+        #expect(sideways == scene, "also in the other view")
     }
 
     @Test("left to right: the roll is right of the keys, the grid upright")
     func sideways() {
         let scene = RollScene(
             inputs { $0.orientation = .leftToRight; $0.keys = [sounding(60)] }, spans: [span(60, 15, nil)],
-            size: CGSize(width: 150, height: 70), scale: 1
+            size: CGSize(width: Self.keyLength + 100, height: 70), scale: 1
         )
-        #expect(scene.trails.map(\.rect) == [CGRect(x: 100, y: 61, width: 50, height: 8)])
-        #expect(scene.gridLines.first?.rect == CGRect(x: 49.5, y: 0, width: 1, height: 70))
-        #expect(scene.gridLines.last?.rect == CGRect(x: 149.5, y: 0, width: 1, height: 70))
-        #expect(scene.litWhiteKeys.map(\.rect) == [CGRect(x: 0, y: 60, width: 50, height: 9)])
+        expect(scene.trails, [CGRect(x: Self.keyLength + 50, y: 61, width: 50, height: 8)])
+        #expect(scene.gridLines.first.map { abs($0.rect.minX - Self.keyLength + 0.5) < 0.001 && $0.rect.height == 70 } == true)
+        #expect(scene.gridLines.last.map { abs($0.rect.maxX - Self.keyLength - 100.5) < 0.001 } == true)
+        expect(scene.litWhiteKeys, [CGRect(x: 0, y: 60, width: 64, height: 9.2)])
     }
 
     @Test("bars are stronger than beats")
@@ -200,15 +211,74 @@ struct RollSceneTests {
     @Test("the edges of the keys lie on whole pixels", arguments: [1.0, 2.0], RollOrientation.allCases)
     func wholePixels(scale: Double, orientation: RollOrientation) {
         let scene = RollScene(
-            inputs { $0.orientation = orientation; $0.keyRange = KeyboardLayout.full88 }, spans: [],
+            inputs { $0.orientation = orientation; $0.range = .fixed(KeyboardLayout.full88) }, spans: [],
             size: CGSize(width: 777, height: 543), scale: scale
         )
         #expect(scene.whiteKeys.count == 52 && scene.blackKeys.count == 36)
-        for key in scene.whiteKeys + scene.blackKeys {
-            for edge in [key.rect.minX, key.rect.maxX, key.rect.minY, key.rect.maxY] {
-                #expect(abs(edge * scale - (edge * scale).rounded()) < 0.001)
+        for (keys, isWhite) in [(scene.whiteKeys, true), (scene.blackKeys, false)] {
+            for key in keys.map(\.rect) {
+                // A gap thinner than a pixel is at the far end of a white key.
+                let far = isWhite && orientation == .leftToRight && scale == 1 ? [key.minY] : [key.minY, key.maxY]
+                for edge in [key.minX, key.maxX] + far { #expect(abs(edge * scale - (edge * scale).rounded()) < 0.001) }
             }
         }
+    }
+
+    /// The default panel, a wide one, and the sideways roll; at 1 and 2 pixels per point.
+    @Test(
+        "as drawn, within a pixel: the keys' proportions, gaps of at most 1 point and 8 %, front corners of at most 12 %",
+        arguments: [260, 426, 598, 876, 2000], [1.0, 2.0]
+    )
+    func drawnProportions(width: Double, scale: Double) throws {
+        for range in [RollRange.automatic(PlayedOctaves(60...60)), .fixed(KeyboardLayout.full88), .fixed(KeyboardLayout.full128)] {
+            for orientation in RollOrientation.allCases {
+                let size = CGSize(width: width, height: RollFrames.height(width: width, orientation: orientation, isRollOpen: true, range: range))
+                let scene = RollScene(inputs { $0.orientation = orientation; $0.range = range }, spans: [], size: size, scale: scale)
+                let keyWidth = RollFrames(size: size, orientation: orientation, isRollOpen: true, range: range).keyboard.keyWidth
+                func sides(_ key: RectInstance) -> (low: Double, width: Double, length: Double) {
+                    orientation == .rising ? (key.rect.minX, key.rect.width, key.rect.height) : (-key.rect.maxY, key.rect.height, key.rect.width)
+                }
+                let pixel = 1 / scale + 0.001, gap = min(1, 0.08 * keyWidth)
+                for key in scene.whiteKeys.map(sides) {
+                    #expect(abs(key.length - keyWidth * 150 / 23.5) <= pixel)
+                }
+                for key in scene.blackKeys.map(sides) {
+                    #expect(abs(key.width - keyWidth * 13.7 / 23.5) <= pixel && abs(key.length - keyWidth * 95 / 23.5) <= pixel)
+                }
+                let lows = scene.whiteKeys.map(sides).sorted { $0.low < $1.low }
+                for (key, next) in zip(lows, lows.dropFirst()) {
+                    let between = next.low - key.low - key.width
+                    #expect(between > 0 && between <= gap + 0.001, "\(between) of \(gap)")
+                    #expect(abs(next.low - key.low - keyWidth) <= pixel)
+                }
+                for key in scene.whiteKeys { #expect(Double(key.parameters.x) <= 0.12 * keyWidth + 0.001) }
+                for key in scene.blackKeys { #expect(Double(key.parameters.x) <= 0.12 * keyWidth * 13.7 / 23.5 + 0.001) }
+            }
+        }
+    }
+
+    @Test("only the front corners of a key are round, of stripes only those of the key")
+    func corners() throws {
+        let rising = scene { $0.keys = [sounding(60), sounding(60, channel2), sounding(62), sounding(61)] }
+        func corners(_ instances: [RectInstance]) -> [Float] { instances.map(\.parameters.w) }
+        #expect(Set(corners(rising.whiteKeys + rising.blackKeys + rising.litBlackKeys)) == [12])
+        #expect(corners(rising.litWhiteKeys) == [4, 8, 12])
+        let sideways = scene { $0.orientation = .leftToRight; $0.keys = [sounding(60), sounding(60, channel2)] }
+        #expect(Set(corners(sideways.whiteKeys)) == [10] && corners(sideways.litWhiteKeys) == [8, 2])
+    }
+
+    @Test("a name is below the trails or on its key, where a lit key and a black one cover it")
+    func nameLayers() throws {
+        let order = RollScene.passes.map { [$0.layer, Int($0.part.rawValue)] }
+        func place(_ layer: Int, _ part: RollScene.Pass.Part = .shape) throws -> Int { try #require(order.firstIndex(of: [layer, Int(part.rawValue)])) }
+        // As in `layers`: names 1, trails 2, white keys 3, names on them 4, lit 5, black 6.
+        #expect(try place(1, .name) < place(2, .glow) && place(1, .name) < place(2))
+        #expect(try place(3) < place(4, .name) && place(4, .name) < place(5) && place(5) < place(6))
+        let wide = RollScene(
+            inputs { $0.range = .automatic(PlayedOctaves(60...60)) }, spans: [], size: CGSize(width: 426, height: 325), scale: 2
+        )
+        #expect(wide.names.isEmpty && wide.keyNames.map(\.parameters.w) == [4, 5, 6, 7])
+        for name in wide.keyNames { #expect((name.rect.minX * 2).rounded() == name.rect.minX * 2 && (name.rect.minY * 2).rounded() == name.rect.minY * 2) }
     }
 
     @Test("the dim factor, within 0...1")

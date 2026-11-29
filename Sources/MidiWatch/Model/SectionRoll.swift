@@ -1,6 +1,13 @@
 import MidiWatchCore
 import MidiWatchLayout
 
+extension SectionModel {
+    /// The keys it shows. A range that is set does not change with the notes.
+    var range: RollRange {
+        settings.range == .automatic ? settings.range.shown(playedOctaves) : settings.range.shown(PlayedOctaves())
+    }
+}
+
 extension MonitorModel {
 
     /// Whether time moves in a section: monitoring runs, and neither it nor its panel is muted.
@@ -17,15 +24,15 @@ extension MonitorModel {
     func rollInputs(_ section: SectionModel, of panel: PanelModel) -> RollInputs {
         let settings = section.settings
         let time = displayTime(section)
-        // A keyboard alone shows the keys of now, and lies.
+        // A keyboard alone shows the keys of now.
         let scrollBack = settings.rollOpen ? section.scrollBack : 0
         return RollInputs(
             source: section.roll,
             keys: scrollBack > 0 ? [] : section.content.keys,
             isRollOpen: settings.rollOpen,
-            orientation: settings.rollOpen ? settings.view : .rising,
+            orientation: settings.view,
             window: settings.window,
-            keyRange: settings.range.notes(played: section.playedNotes),
+            range: section.range,
             grid: time.grid,
             now: time.now,
             scrollBack: scrollBack,
