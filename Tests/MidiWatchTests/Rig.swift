@@ -1,6 +1,6 @@
 import Darwin
 import Foundation
-import MidiWatchCore
+@testable import MidiWatchCore
 import Synchronization
 @testable import MidiWatch
 
@@ -50,6 +50,8 @@ final class Rig {
     var sources: [MIDISourceInfo]
     private(set) var holdsBegun: [ProcessInfo.ActivityOptions] = []
     private(set) var holdsEnded = 0
+    /// How many packets of each port are in its state.
+    private let applied: AppliedPackets
 
     /// `select` is the selection that was saved by an earlier run.
     init(
@@ -62,7 +64,9 @@ final class Rig {
         // Long, so that only `saveSettings` writes.
         store = SettingsStore(directory: directory, delay: 3600)
         self.directory = directory
-        engine = MonitorEngine(capture: capture)
+        let applied = AppliedPackets()
+        self.applied = applied
+        engine = MonitorEngine(capture: capture, onApplied: { port, _ in applied.add(port) })
         var saved = store.load()
         let first = saved
         saved.selectedPorts.formUnion(select)
@@ -121,6 +125,18 @@ final class Rig {
         }
     }
 
+    /// Delivers a message that may leave no trace in the state, and waits until the engine is done with it.
+    func deliverSilently(_ word: UInt32, at time: UInt64, to port: PortID = portA) async throws {
+        guard let ring = capture.ring(port) else { throw RigError.notConnected }
+        let before = applied.count(port)
+        _ = ring.push(RawPacket(timestamp: time, wordCount: 1, words: (word, 0, 0, 0)))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while applied.count(port) == before {
+            if ContinuousClock.now >= deadline { throw RigError.notApplied }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+    }
+
     /// Fills the port's ring faster than the engine empties it, so that messages are lost.
     func overflow(_ port: PortID = portA) async throws {
         guard let ring = capture.ring(port) else { throw RigError.notConnected }
@@ -141,6 +157,12 @@ final class Rig {
         try await deliver((0...24).map { (0x10F8_0000, now - hostTime(Double(24 - $0) / 48)) }, to: port)
         model.refresh()
     }
+}
+
+private final class AppliedPackets: Sendable {
+    private let counts = Mutex<[PortID: Int]>([:])
+    func add(_ port: PortID) { counts.withLock { $0[port, default: 0] += 1 } }
+    func count(_ port: PortID) -> Int { counts.withLock { $0[port, default: 0] } }
 }
 
 enum RigError: Error { case notConnected, notApplied }

@@ -222,9 +222,10 @@ struct MonitorModelTests {
     @Test("Active Sensing makes no panel and no activity")
     func activeSensing() async throws {
         let rig = Rig.running()
-        try await rig.send(cc(1, 1), to: portB)
-        _ = rig.capture.ring(portA)?.push(RawPacket(timestamp: 0, wordCount: 1, words: (0x10FE_0000, 0, 0, 0)))
-        try await Task.sleep(for: .milliseconds(20))
+        // In a minute, so that a lamp is lit however long this takes.
+        let time = mach_absolute_time() + hostTime(60)
+        try await rig.deliverSilently(0x10FE_0000, at: time)
+        try await rig.deliver([(cc(1, 1), time)], to: portB)
         rig.model.refresh()
         #expect(rig.model.panels.map(\.id) == [portB] && rig.model.activePorts == [portB])
     }
