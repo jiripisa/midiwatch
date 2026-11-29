@@ -290,7 +290,7 @@ struct RollViewTests {
 
     /// Shows windows for some seconds, so only when asked for. The screen must be on and unlocked.
     @Test("in a window", .enabled(if: ProcessInfo.processInfo.environment["MIDIWATCH_WINDOW"] == "1"))
-    func window() throws {
+    func window() async throws {
         NSApplication.shared.setActivationPolicy(.accessory)
         NSApplication.shared.finishLaunching()
         let source = Source()
@@ -353,12 +353,16 @@ struct RollViewTests {
         _ = run(0.5, moving: false)
         #expect(!view.isDrawing, "not live")
         #expect(run(0.5, moving: false) == 0)
+        let beforeKey = view.drawnFrames
         source.keys = [sounding(60)]
-        #expect(run(0.5, moving: false) >= 1, "a key changed")
+        try await Task.sleep(for: .milliseconds(30))
+        _ = run(0.5, moving: false)
+        #expect(view.drawnFrames - beforeKey >= 1, "a key changed")
         #expect(!view.isDrawing)
         window.setContentSize(CGSize(width: 320, height: 220))
         #expect(run(0.5, moving: false) >= 1, "a new size")
         source.isLive = true
+        try await Task.sleep(for: .milliseconds(30))
         #expect(run(0.5) > 10, "live again")
     }
 }
