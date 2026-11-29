@@ -1,0 +1,180 @@
+/// One line of the log.
+public struct LogEntry: Sendable {
+    /// Increasing, never reused within one history.
+    public let id: Int
+    public let time: Double
+    /// The message as it arrived.
+    public let raw: MIDIMessage
+    /// What the log shows: the composed `.parameter` for a composed line, otherwise `raw`.
+    public let message: MIDIMessage
+    /// The raw entries of a composed line in order, including its own id; empty otherwise.
+    public let rawIDs: [Int]
+    /// A marker for monitoring restarting after Stop; `raw` and `message` are `.other([])`.
+    public let isGap: Bool
+    /// The original byte count of a SysEx message, also when its content was dropped.
+    public let sysExLength: Int?
+}
+
+/// The bounded message history of one MIDI port: a circular buffer of the newest messages.
+public struct History: Sendable {
+    private struct Slot: Sendable {
+        var entry: LogEntry
+        var isPart: Bool
+        var contentBytes: Int
+    }
+
+    private let capacity: Int
+    private let maxSysExBytes: Int
+    private var slots: [Slot] = []
+    private var head = 0
+    /// The id of the oldest entry in the buffer.
+    private var firstID = 0
+    private var nextID = 0
+    private var sysExBytes = 0
+    /// Ids of entries that hold SysEx content, oldest first; `contentHead` is the next to drop.
+    private var contentIDs: [Int] = []
+    private var contentHead = 0
+
+    public init(maxMessages: Int = 100_000, maxSysExBytes: Int = 16 << 20) {
+        capacity = max(1, maxMessages)
+        self.maxSysExBytes = max(0, maxSysExBytes)
+    }
+
+    public var count: Int { slots.count }
+
+    public var oldestTime: Double? {
+        slots.isEmpty ? nil : slots[head].entry.time
+    }
+
+    /// Stores a message; nil for clock, active sensing and SysEx fragments, which are never stored.
+    @discardableResult
+    public mutating func append(_ m: MIDIMessage, at time: Double) -> Int? {
+        switch m {
+        case .clock, .activeSensing, .sysExFragment:
+            return nil
+        default:
+            break
+        }
+        var length: Int?
+        var raw = m
+        var content = 0
+        if case .sysEx(let bytes) = m {
+            length = bytes.count
+            if bytes.count > maxSysExBytes {
+                raw = .sysEx([])
+            } else {
+                content = bytes.count
+            }
+        }
+        let id = store(time: time, raw: raw, isGap: false, sysExLength: length, contentBytes: content)
+        if content > 0 {
+            contentIDs.append(id)
+            sysExBytes += content
+            dropOldContent()
+        }
+        return id
+    }
+
+    /// Stores a marker for monitoring restarting after Stop.
+    @discardableResult
+    public mutating func appendGap(at time: Double) -> Int {
+        store(time: time, raw: .other([]), isGap: true, sysExLength: nil, contentBytes: 0)
+    }
+
+    /// Turns entry `id` into the composed line `parameter` and marks the claimed entries as its parts.
+    /// A claimed entry that is itself a composed line becomes a part and hands over its raw entries.
+    /// Ids that have left the history are ignored.
+    public mutating func compose(_ parameter: MIDIMessage, onto id: Int, claiming ids: [Int]) {
+        guard let target = index(of: id) else { return }
+        var parts = Set<Int>()
+        for claimed in ids where claimed != id {
+            guard let i = index(of: claimed), !slots[i].entry.isGap else { continue }
+            slots[i].isPart = true
+            if slots[i].entry.rawIDs.isEmpty {
+                parts.insert(claimed)
+            } else {
+                for raw in slots[i].entry.rawIDs where raw != id && index(of: raw) != nil {
+                    parts.insert(raw)
+                }
+            }
+        }
+        parts.insert(id)
+        let old = slots[target].entry
+        slots[target].entry = LogEntry(
+            id: old.id, time: old.time, raw: old.raw, message: parameter,
+            rawIDs: parts.sorted(), isGap: false, sysExLength: old.sysExLength
+        )
+    }
+
+    public func entry(id: Int) -> LogEntry? {
+        index(of: id).map { slots[$0].entry }
+    }
+
+    /// Top-level entries, newest first, starting below `before` (or at the newest). Gaps are always
+    /// included, parts of composed lines are left out. Walks back only as far as the page needs.
+    public func entries(matching kinds: Set<MessageKind>, limit: Int, before id: Int?) -> [LogEntry] {
+        guard limit > 0, !slots.isEmpty else { return [] }
+        let newest = firstID + slots.count - 1
+        var current = min(newest, (id ?? newest + 1) - 1)
+        var page: [LogEntry] = []
+        while current >= firstID, page.count < limit {
+            let slot = slots[(head + (current - firstID)) % slots.count]
+            if !slot.isPart, slot.entry.isGap || slot.entry.message.kind.map(kinds.contains) == true {
+                page.append(slot.entry)
+            }
+            current -= 1
+        }
+        return page
+    }
+
+    // MARK: - Storage
+
+    private func index(of id: Int) -> Int? {
+        guard !slots.isEmpty, id >= firstID, id < firstID + slots.count else { return nil }
+        return (head + (id - firstID)) % slots.count
+    }
+
+    private mutating func store(
+        time: Double, raw: MIDIMessage, isGap: Bool, sysExLength: Int?, contentBytes: Int
+    ) -> Int {
+        let id = nextID
+        nextID += 1
+        let slot = Slot(
+            entry: LogEntry(
+                id: id, time: time, raw: raw, message: raw, rawIDs: [],
+                isGap: isGap, sysExLength: sysExLength
+            ),
+            isPart: false,
+            contentBytes: contentBytes
+        )
+        if slots.count < capacity {
+            slots.append(slot)
+        } else {
+            sysExBytes -= slots[head].contentBytes
+            slots[head] = slot
+            head = (head + 1) % capacity
+            firstID += 1
+        }
+        return id
+    }
+
+    /// Drops the oldest SysEx contents until the sum is within the cap; the lines stay.
+    private mutating func dropOldContent() {
+        while sysExBytes > maxSysExBytes, contentHead < contentIDs.count {
+            let id = contentIDs[contentHead]
+            contentHead += 1
+            guard let i = index(of: id), slots[i].contentBytes > 0 else { continue }
+            sysExBytes -= slots[i].contentBytes
+            slots[i].contentBytes = 0
+            let old = slots[i].entry
+            slots[i].entry = LogEntry(
+                id: old.id, time: old.time, raw: .sysEx([]), message: .sysEx([]),
+                rawIDs: old.rawIDs, isGap: false, sysExLength: old.sysExLength
+            )
+        }
+        if contentHead > 1024, contentHead * 2 > contentIDs.count {
+            contentIDs.removeFirst(contentHead)
+            contentHead = 0
+        }
+    }
+}
