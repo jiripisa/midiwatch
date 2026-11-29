@@ -253,11 +253,12 @@ struct PortStateTests {
         s.apply(noteOn(60, channel: 0), seconds: 1)
         s.apply(noteOn(61, channel: 3), seconds: 1)
         s.apply(midi1(0xA, 60, 33), seconds: 2)
-        s.apply(midi1(0xA, 61, 33, ), seconds: 2)
+        s.apply(midi1(0xA, channel: 3, 61, 33), seconds: 2)
         s.endAllNotes(at: 5)
         #expect(s.notes.sounding().isEmpty)
         #expect(s.notes.spans(in: 0...10).map(\.end) == [5, 5])
         #expect(try #require(s.channels[key(0)]).polyPressure.isEmpty)
+        #expect(try #require(s.channels[key(3)]).polyPressure.isEmpty)
     }
 
     @Test("lost is a settable counter")
@@ -422,5 +423,145 @@ struct PortStateTests {
         #expect(line.message == line.raw)
         #expect(line.rawIDs == [])
         #expect(s.seenKinds[.controllers] == 1)
+    }
+
+    // MARK: Fix round 1
+
+    private func polyPressure(_ s: PortState, _ note: UInt8, channel: UInt8 = 0) -> UInt32? {
+        s.channels[key(channel)]?.polyPressure[note]?.raw
+    }
+
+    @Test("Poly pressure does not survive CC 123 into a new note")
+    func polyPressureClearedByAllNotesOff() {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(midi1(0xA, 60, 80), seconds: 2)
+        s.apply(cc(123, 0), seconds: 3)
+        #expect(polyPressure(s, 60) == nil)
+        s.apply(noteOn(60), seconds: 4)
+        #expect(polyPressure(s, 60) == nil)
+    }
+
+    @Test("CC 120 clears the channel's poly pressure only")
+    func polyPressureClearedByAllSoundOff() {
+        var s = PortState()
+        s.apply(midi1(0xA, 60, 80), seconds: 1)
+        s.apply(midi1(0xA, channel: 1, 60, 70), seconds: 1)
+        s.apply(cc(120, 0), seconds: 2)
+        #expect(polyPressure(s, 60) == nil)
+        #expect(polyPressure(s, 60, channel: 1) == 70)
+    }
+
+    @Test("Poly pressure after a note off does not stick to the next note on")
+    func polyPressureClearedAtNoteOn() {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(noteOff(60), seconds: 2)
+        s.apply(midi1(0xA, 60, 0), seconds: 3)
+        #expect(polyPressure(s, 60) == 0)
+        s.apply(noteOn(60), seconds: 4)
+        #expect(polyPressure(s, 60) == nil)
+    }
+
+    @Test("A note on with velocity 0 clears poly pressure")
+    func polyPressureClearedByVelocityZero() {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(midi1(0xA, 60, 80), seconds: 2)
+        s.apply(midi1(0x9, 60, 0), seconds: 3)
+        #expect(polyPressure(s, 60) == nil)
+    }
+
+    @Test("A MIDI 2.0 CC 123 ends the channel's notes")
+    func midi2AllNotesOff() {
+        var s = PortState()
+        s.apply(noteOn(60, channel: 0), seconds: 1)
+        s.apply(noteOn(62, channel: 1), seconds: 1)
+        s.apply(packet(0x40B0_7B00, 0, count: 2), seconds: 2)
+        #expect(s.notes.sounding(key(0)).isEmpty)
+        #expect(s.notes.sounding(key(1)).count == 1)
+    }
+
+    @Test("The 10 ms window: 10 ms joins, just over does not")
+    func pairBoundary() {
+        for (gap, lines) in [(0.010, 1), (0.0101, 2)] {
+            var s = PortState()
+            s.apply(cc(99, 1), seconds: 1)
+            s.apply(cc(98, 2), seconds: 1)
+            s.apply(cc(6, 3), seconds: 2)
+            s.apply(cc(38, 4), seconds: 2 + gap)
+            #expect(entries(s).count == lines, "gap \(gap)")
+        }
+    }
+
+    @Test("A 38 before a 6 stays its own line")
+    func thirtyEightBeforeSix() {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(38, 4), seconds: 2)
+        s.apply(cc(6, 3), seconds: 2.001)
+        #expect(entries(s).count == 2)
+    }
+
+    @Test("The null parameter 127/127 composes nothing and CC 6 stays a CC knob")
+    func nullSelect() throws {
+        var s = PortState()
+        s.apply(cc(101, 127), seconds: 1)
+        s.apply(cc(100, 127), seconds: 1)
+        s.apply(cc(6, 9), seconds: 2)
+        #expect(try #require(s.channels[key(0)]).knobs.map(\.key.control) == [.cc(6)])
+        #expect(entries(s).first?.rawIDs == [])
+    }
+
+    @Test("Claims of selects that left a small history are ignored")
+    func claimsAfterEviction() {
+        var s = PortState(history: History(maxMessages: 3))
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        for i in 0..<5 { s.apply(cc(74, UInt32(i)), seconds: 2 + Double(i)) }
+        s.apply(cc(6, 3), seconds: 10)
+        let top = entries(s)
+        #expect(top.count == 3)
+        #expect(top[0].rawIDs == [7])
+        #expect(top[0].message == .parameter(key(0), .nrpn(130), ControlValue(raw: 3 << 7, bits: 14)))
+    }
+
+    @Test("breakContinuity ends notes, clears pressure and drops an unfinished SysEx")
+    func breakContinuitySysEx() throws {
+        var s = PortState()
+        s.apply(noteOn(60), seconds: 1)
+        s.apply(midi1(0xA, 60, 80), seconds: 1)
+        s.apply(cc(74, 5), seconds: 1)
+        s.apply(packet(0x3012_0000 | 1 << 8 | 2, 0), seconds: 2)
+        s.breakContinuity(at: 3)
+        #expect(s.notes.sounding().isEmpty)
+        #expect(s.notes.spans(in: 0...10).first?.end == 3)
+        #expect(polyPressure(s, 60) == nil)
+        s.apply(packet(0x3031_0000 | 3 << 8, 0), seconds: 4)
+        #expect(s.seenKinds[.sysEx] == nil)
+        #expect(!entries(s).contains { if case .sysEx = $0.message { true } else { false } })
+        // knobs, history and seenKinds stay
+        #expect(try #require(s.channels[key(0)]).knobs.map(\.key.control) == [.cc(74)])
+        #expect(s.seenKinds[.notes] == 1)
+        #expect(s.history.count == 3)
+    }
+
+    @Test("breakContinuity drops the parameter selection and the claims")
+    func breakContinuitySelection() throws {
+        var s = PortState()
+        s.apply(cc(99, 1), seconds: 1)
+        s.apply(cc(98, 2), seconds: 1)
+        s.apply(cc(6, 3), seconds: 1.001)
+        s.breakContinuity(at: 2)
+        s.apply(cc(38, 4), seconds: 2.002)   // no selection any more: an ordinary CC
+        let ch = try #require(s.channels[key(0)])
+        #expect(ch.knobs.map(\.key.control) == [.cc(38), .parameter(.nrpn(130))])
+        #expect(entries(s).count == 2)
+        // a fresh selection does not claim the old selects, nor pair with the old 6
+        s.apply(cc(99, 0), seconds: 3)
+        s.apply(cc(98, 7), seconds: 3)
+        s.apply(cc(38, 1), seconds: 3.001)
+        #expect(entries(s).first?.rawIDs == [4, 5, 6])
     }
 }

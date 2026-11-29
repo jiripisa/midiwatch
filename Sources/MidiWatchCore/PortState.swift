@@ -118,6 +118,17 @@ public struct PortState: Sendable {
         for key in channels.keys { channels[key]?.polyPressure.removeAll() }
     }
 
+    /// Call when the stream is no longer continuous (monitoring stopped and restarted): ends the
+    /// sounding notes, clears all poly pressure and drops what is under assembly (an unfinished
+    /// SysEx, the parameter selections and the claims of raw CCs). Knobs, history, clock and
+    /// seenKinds stay.
+    public mutating func breakContinuity(at: Double) {
+        endAllNotes(at: at)
+        sysEx = SysExAssembler()
+        parameters = ParameterAssembler()
+        links.removeAll()
+    }
+
     // MARK: Channel messages
 
     private mutating func applyChannel(_ m: MIDIMessage, _ key: ChannelKey, _ time: Double) {
@@ -131,6 +142,7 @@ public struct PortState: Sendable {
         switch m {
         case .noteOn(_, let note, let velocity):
             notes.noteOn(key, note, velocity: velocity.normalized, at: time)
+            channel.polyPressure[note] = nil
         case .noteOff(_, let note, _):
             notes.noteOff(key, note, at: time)
             channel.polyPressure[note] = nil
@@ -145,7 +157,10 @@ public struct PortState: Sendable {
         case .parameter(_, let id, let value):
             setKnob(&channel, key, .parameter(id), value, time)
         case .controller(_, let number, let value):
-            if number == 120 || number == 123 { notes.endAll(key, at: time) }
+            if number == 120 || number == 123 {
+                notes.endAll(key, at: time)
+                channel.polyPressure.removeAll()
+            }
             if !isParameterPart { setKnob(&channel, key, .cc(number), value, time) }
         default:
             break
