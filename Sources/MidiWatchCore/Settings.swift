@@ -101,6 +101,8 @@ public struct PortSettings: Codable, Equatable, Sendable {
     public var enabledKinds: Set<MessageKind>
     public var isMuted: Bool
     public var isHidden: Bool
+    /// Whether the panel shows its log.
+    public var isLogOpen: Bool
     /// By `SectionID.settingsKey`; the subscript reads and writes it.
     public var sections: [String: SectionSettings]
     /// The user's names of knobs, by channel and control; the subscript reads and writes it.
@@ -108,13 +110,14 @@ public struct PortSettings: Codable, Equatable, Sendable {
 
     public init(
         displayName: String? = nil, enabledKinds: Set<MessageKind> = Set(MessageKind.allCases),
-        isMuted: Bool = false, isHidden: Bool = false,
+        isMuted: Bool = false, isHidden: Bool = false, isLogOpen: Bool = false,
         sections: [String: SectionSettings] = [:], controlNames: [String: String] = [:]
     ) {
         self.displayName = displayName
         self.enabledKinds = enabledKinds
         self.isMuted = isMuted
         self.isHidden = isHidden
+        self.isLogOpen = isLogOpen
         self.sections = sections
         self.controlNames = controlNames
     }
@@ -128,6 +131,7 @@ public struct PortSettings: Codable, Equatable, Sendable {
                 .map { Set($0.compactMap(MessageKind.init(rawValue:))) } ?? defaults.enabledKinds,
             isMuted: try values.value(.isMuted, or: defaults.isMuted),
             isHidden: try values.value(.isHidden, or: defaults.isHidden),
+            isLogOpen: try values.value(.isLogOpen, or: defaults.isLogOpen),
             sections: try values.value(.sections, or: defaults.sections),
             controlNames: try values.value(.controlNames, or: defaults.controlNames)
         )

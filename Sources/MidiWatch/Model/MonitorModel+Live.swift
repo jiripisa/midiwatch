@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import MidiWatchCapture
 import MidiWatchCore
 
@@ -19,6 +19,12 @@ extension MonitorModel {
         )
         Task { @MainActor [weak model] in
             for await _ in changes { model?.sourcesChanged() }
+        }
+        // The log's times: host time stands still during sleep. A covered window would not refresh.
+        Task { @MainActor [weak model] in
+            for await _ in NSWorkspace.shared.notificationCenter.notifications(named: NSWorkspace.didWakeNotification).map({ _ in () }) {
+                model?.refresh()
+            }
         }
         return model
     }

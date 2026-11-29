@@ -49,6 +49,17 @@ struct HistoryTests {
         #expect(h.count == 1)
     }
 
+    @Test("a page can end above an entry")
+    func entriesAfter() {
+        var h = History()
+        for n in 0..<10 { h.append(note(UInt8(n)), at: 0) }
+        #expect(h.entries(matching: all, limit: 100, before: nil, after: 6).map(\.id) == [9, 8, 7])
+        #expect(h.entries(matching: all, limit: 2, before: nil, after: 6).map(\.id) == [9, 8])
+        #expect(h.entries(matching: all, limit: 100, before: 8, after: 6).map(\.id) == [7])
+        #expect(h.entries(matching: all, limit: 100, before: nil, after: 9).isEmpty)
+        #expect(h.entries(matching: all, limit: 100, before: nil, after: -1).count == 10)
+    }
+
     @Test("ids are not consumed by messages that are not stored")
     func idsContiguous() {
         var h = History()

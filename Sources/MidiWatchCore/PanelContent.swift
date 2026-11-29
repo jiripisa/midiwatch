@@ -8,6 +8,8 @@ public struct PortSnapshot: Sendable {
     public var seenKinds: [MessageKind: Double] = [:]
     /// The newest entry of the history.
     public var newestEntry: Int?
+    /// The time of the oldest entry of the history.
+    public var oldestTime: Double?
 
     /// Of a port that received nothing.
     public init() {}
@@ -19,6 +21,7 @@ public struct PortSnapshot: Sendable {
         seenKinds = state.seenKinds
         // The newest entry is always a top-level one: only a newer one can claim an entry.
         newestEntry = state.history.entries(matching: Set(MessageKind.allCases), limit: 1, before: nil).first?.id
+        oldestTime = state.history.oldestTime
     }
 
     /// The time of a section's newest message of any kind, 0 when there is none.
@@ -195,6 +198,17 @@ public struct ClockDisplay: Equatable, Sendable {
 public struct SongPosition: Equatable, Sendable {
     public let bar: Int
     public let beat: Int
+
+    public init(bar: Int, beat: Int) {
+        self.bar = bar
+        self.beat = beat
+    }
+
+    /// Of a Song Position Pointer; 4/4 is assumed.
+    public init(sixteenths: UInt16) {
+        let beats = Int(sixteenths) / 4
+        self.init(bar: beats / ClockTracker.beatsPerBar + 1, beat: beats % ClockTracker.beatsPerBar + 1)
+    }
 }
 
 /// The transport of a panel.

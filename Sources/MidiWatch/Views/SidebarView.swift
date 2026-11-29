@@ -62,7 +62,9 @@ private struct PortRowView: View {
                 .toggleStyle(.checkbox)
                 .labelsHidden()
             if model.renaming?.port == port.id {
-                NameField(port: port.id)
+                RenameField(
+                    title: "Name", text: name, commit: { model.commitRename(port.id) }, cancel: { model.cancelRename() }
+                )
             } else {
                 Text(port.name)
                     .lineLimit(1)
@@ -81,6 +83,15 @@ private struct PortRowView: View {
             Button("Rename…") { model.beginRename(port.id) }
             Button("Use Original Name") { model.rename(port.id, to: "") }
                 .disabled(port.name == port.portName)
+        }
+    }
+
+    private var name: Binding<String> {
+        Binding {
+            model.renaming?.text ?? ""
+        } set: {
+            // The field may still report its text when the rename is over.
+            if model.renaming?.port == port.id { model.renaming?.text = $0 }
         }
     }
 
@@ -138,36 +149,6 @@ private struct PortStatusView: View {
                     .help("The port could not be connected, so its messages do not arrive. MidiWatch keeps trying.")
                     .accessibilityLabel("Not connected")
             }
-        }
-    }
-}
-
-/// Edits the name of a port: Return and leaving the field take it, as does its going away; Escape does not.
-private struct NameField: View {
-
-    @Environment(MonitorModel.self) private var model
-    let port: PortID
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        TextField("Name", text: text)
-            .labelsHidden()
-            .focused($isFocused)
-            .onAppear { isFocused = true }
-            .onDisappear { model.commitRename(port) }
-            .onSubmit { model.commitRename(port) }
-            .onExitCommand { model.cancelRename() }
-            .onChange(of: isFocused) { wasFocused, isFocused in
-                if wasFocused, !isFocused { model.commitRename(port) }
-            }
-    }
-
-    private var text: Binding<String> {
-        Binding {
-            model.renaming?.text ?? ""
-        } set: {
-            // The field may still report its text when the rename is over.
-            if model.renaming?.port == port { model.renaming?.text = $0 }
         }
     }
 }

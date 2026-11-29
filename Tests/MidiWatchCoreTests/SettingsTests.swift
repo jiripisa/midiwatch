@@ -30,7 +30,7 @@ struct SettingsTests {
         settings.keepDisplayAwake = true
         settings.mainClock = id(-5)
         settings[id(1)] = PortSettings(
-            displayName: "TEO-5", enabledKinds: [.notes, .clock], isMuted: true, isHidden: true,
+            displayName: "TEO-5", enabledKinds: [.notes, .clock], isMuted: true, isHidden: true, isLogOpen: true,
             sections: ["all": SectionSettings(isHidden: false)], controlNames: [:]
         )
         settings[id(1)][knob] = "Cutoff"
@@ -46,6 +46,7 @@ struct SettingsTests {
         #expect(try JSONDecoder().decode(AppSettings.self, from: data) == everything)
         #expect(everything[id(1)][knob] == "Cutoff")
         #expect(everything[id(1)].controlNames.count == 1)
+        #expect(everything[id(1)].isLogOpen)
         #expect(everything[id(1)][.channel(knob.channel)].window == 24)
     }
 
@@ -56,7 +57,7 @@ struct SettingsTests {
         #expect(settings.sidebarVisible && !settings.followActivity && !settings.keepDisplayAwake)
         let port = settings[id(9)]
         #expect(port.enabledKinds == Set(MessageKind.allCases))
-        #expect(!port.isMuted && !port.isHidden && port.displayName == nil)
+        #expect(!port.isMuted && !port.isHidden && !port.isLogOpen && port.displayName == nil)
         let section = port[.all]
         #expect(!section.isMuted && section.isHidden == nil && !section.rollOpen)
         #expect(section.view == .rising && section.range == .automatic)
@@ -68,7 +69,7 @@ struct SettingsTests {
         let json = #"{"sidebarVisible": false, "ports": {"7": {"settings": {"isMuted": true, "sections": {"all": {}}}}}}"#
         let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
         #expect(!settings.sidebarVisible)
-        #expect(settings[id(7)].isMuted)
+        #expect(settings[id(7)].isMuted && !settings[id(7)].isLogOpen)
         #expect(settings[id(7)].enabledKinds == Set(MessageKind.allCases))
         #expect(settings[id(7)][.all] == SectionSettings())
     }

@@ -1,12 +1,11 @@
-import AppKit
+import Foundation
 import MidiWatchCore
 import SwiftUI
 import Testing
 @testable import MidiWatch
 
-/// The window in its states, to look at without a screen. Materials and the toolbar look different
-/// than on one.
-@Suite("Window pictures", .serialized, .enabled(if: ProcessInfo.processInfo.environment["MIDIWATCH_PICTURES"] != nil))
+/// The window in its states, to look at without a screen.
+@Suite("Window pictures", .serialized, .enabled(if: Pictures.directory != nil))
 @MainActor
 struct WindowPictures {
 
@@ -22,27 +21,7 @@ struct WindowPictures {
     private func picture(
         _ rig: Rig, _ name: String, size: CGSize = CGSize(width: 1280, height: 800), _ view: some View = MainView()
     ) throws {
-        let window = NSWindow(
-            contentRect: CGRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .closable, .miniaturizable, .fullSizeContentView],
-            backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.appearance = NSAppearance(named: .darkAqua)
-        window.contentViewController = NSHostingController(
-            rootView: view.environment(rig.model).preferredColorScheme(.dark)
-        )
-        window.setContentSize(size)
-        window.layoutIfNeeded()
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
-        let frame = try #require(window.contentView?.superview)
-        frame.layoutSubtreeIfNeeded()
-        let bitmap = try #require(frame.bitmapImageRepForCachingDisplay(in: frame.bounds))
-        frame.cacheDisplay(in: frame.bounds, to: bitmap)
-        let directory = URL(filePath: ProcessInfo.processInfo.environment["MIDIWATCH_PICTURES"]!, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try #require(bitmap.representation(using: .png, properties: [:])).write(to: directory.appending(path: "window-\(name).png"))
-        window.contentViewController = nil
-        window.close()
+        try Pictures.write(view, rig, "window-\(name)", width: size.width, height: size.height)
     }
 
     @Test("pictures")

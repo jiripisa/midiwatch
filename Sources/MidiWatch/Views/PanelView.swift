@@ -16,46 +16,30 @@ struct PanelContainer<Content: View>: View {
 }
 
 /// The content of a panel. It has the width of its column and the height it needs; the model is in
-/// the environment.
+/// the environment. It reads nothing that changes with each message; the views in it do that.
 struct PanelView: View {
 
     @Environment(MonitorModel.self) private var model
     let panel: PanelModel
 
-    // A placeholder, until the sections are there.
     var body: some View {
-        @Bindable var model = model
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 10) {
-                Text(panel.name)
-                    .font(.title2.weight(.semibold))
-                    .lineLimit(1)
-                LampView(isLit: panel.isActive)
-                if let bpm = panel.clock?.bpm {
-                    Text("\(bpm, format: .number.precision(.fractionLength(1))) BPM")
-                        .monospacedDigit()
-                }
-                Spacer(minLength: 0)
-                FilterButton(portName: panel.name, enabledKinds: $model.settings[panel.id].enabledKinds)
-                Button("Hide \(panel.name)", systemImage: "eye.slash") { model.settings[panel.id].isHidden = true }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.plain)
-                    .help("Hide the panel")
-            }
+            PanelHeader(panel: panel)
             ForEach(panel.sections) { section in
-                Text(section.id.title)
-                    .foregroundStyle(.secondary)
+                if section.isHidden {
+                    SectionStrip(panel: panel, section: section)
+                } else {
+                    SectionView(panel: panel, section: section)
+                }
+            }
+            if panel.settings.isLogOpen {
+                // A log belongs to the panel's data: after a reset there is a new panel.
+                LogView(panel: panel)
+                    .id(ObjectIdentifier(panel))
             }
         }
-        .opacity(panel.isOnline ? 1 : 0.5)
-    }
-}
-
-private extension SectionID {
-    var title: String {
-        switch self {
-        case .all: "All"
-        case .channel(let key): "Channel \(key.channel + 1)"
-        }
+        // A panel is read as a whole, also when another one is beside it.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(panel.name)
     }
 }

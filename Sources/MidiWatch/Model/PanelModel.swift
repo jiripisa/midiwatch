@@ -1,4 +1,5 @@
 import MidiWatchCore
+import MidiWatchLayout
 import Observation
 
 /// The time a roll shows as "now", and the clock its grid follows; without one it is in seconds.
@@ -24,13 +25,24 @@ final class SectionModel: Identifiable {
     /// Minimised to a strip.
     private(set) var isHidden = false
     private(set) var content: SectionContent
+    // The parts of `content` that some views need alone: the keys change far more often.
+    private(set) var hasNotes = false
+    private(set) var playedNotes: ClosedRange<UInt8>?
+    private(set) var knobs: [KnobState] = []
+    private(set) var lastMovedKnob: KnobKey?
+    private(set) var indicators: [ChannelIndicators] = []
     /// The activity lamp; dark while the section or its panel is muted.
     private(set) var isActive = false
+    /// How many seconds the roll is scrolled back; 0 while it is live.
+    private(set) var scrollBack = 0.0
+    /// How far it can be scrolled back, as the kept messages reach; 0 while it is live.
+    private(set) var scrollLimit = 0.0
     /// For the roll to ask as it draws; nil when there is none. Not observed, see `content`.
     @ObservationIgnored private(set) var roll: RollSource?
     /// Set while muted, by the section itself or by its panel.
     @ObservationIgnored private(set) var frozenTime: DisplayTime?
     @ObservationIgnored private var lastActivity = 0.0
+    @ObservationIgnored private var oldestTime: Double?
 
     init(_ id: SectionID) {
         self.id = id
@@ -42,13 +54,28 @@ final class SectionModel: Identifiable {
         roll = RollSource(id, port, enabled: portSettings.enabledKinds)
         self.frozenTime = frozenTime
         lastActivity = port.lastActivity(of: id)
+        oldestTime = port.oldestTime
         settings = portSettings[id]
         isHidden = SectionRules.isHidden(id, settings, channelCount: channelCount)
         content = SectionContent(id, port, enabled: portSettings.enabledKinds)
+        hasNotes = content.hasNotes
+        playedNotes = content.playedNotes
+        knobs = content.knobs
+        lastMovedKnob = content.lastMovedKnob
+        indicators = content.indicators
     }
 
-    func updateLamp(now: Double, isLive: Bool) {
-        isActive = isLive && frozenTime == nil && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
+    func updateTime(now: Double, isRunning: Bool) {
+        let isLive = isRunning && frozenTime == nil
+        isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
+        scrollLimit = isLive
+            ? 0 : ScrollBack.limit(now: frozenTime?.now ?? now, oldest: oldestTime, window: settings.window)
+        scroll(to: scrollBack)
+    }
+
+    /// Scrolls the roll, as far as it goes.
+    func scroll(to seconds: Double) {
+        scrollBack = ScrollBack.clamped(seconds, limit: scrollLimit)
     }
 }
 
@@ -67,6 +94,10 @@ final class PanelModel: Identifiable {
     private(set) var transport: TransportDisplay?
     /// The activity lamp; dark while muted.
     private(set) var isActive = false
+    /// The port uses more than one UMP group, so a channel's group is shown.
+    private(set) var showsGroups = false
+    /// For the log, which asks for its entries when this changes.
+    private(set) var logVersion = LogVersion(newest: nil, kinds: [])
     // The state of the port, shown also while muted.
     private(set) var isOnline = false
     /// The source is there but could not be connected.
@@ -146,6 +177,8 @@ final class PanelModel: Identifiable {
         needsRebuild = false
         rebuilds += 1
         let port = frozen?.port ?? live
+        showsGroups = Set(port.channels.keys.map(\.group)).count > 1
+        logVersion = LogVersion(newest: port.newestEntry, kinds: settings.enabledKinds)
         let ids = SectionRules.sections(port.channels, enabled: settings.enabledKinds)
         if ids != sections.map(\.id) {
             let existing = Dictionary(uniqueKeysWithValues: sections.map { ($0.id, $0) })
@@ -170,7 +203,7 @@ final class PanelModel: Identifiable {
         isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
         clock = ClockDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
         transport = TransportDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
-        for section in sections { section.updateLamp(now: now, isLive: isRunning) }
+        for section in sections { section.updateTime(now: now, isRunning: isRunning) }
     }
 
     /// While muted, the newest log entry to show, -1 for none.

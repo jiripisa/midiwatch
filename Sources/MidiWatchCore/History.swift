@@ -1,5 +1,5 @@
 /// One line of the log.
-public struct LogEntry: Sendable {
+public struct LogEntry: Identifiable, Sendable {
     /// Increasing, never reused within one history.
     public let id: Int
     public let time: Double
@@ -119,13 +119,17 @@ public struct History: Sendable {
     }
 
     /// Top-level entries, newest first, starting below `before` (or at the newest). Gaps are always
-    /// included, parts of composed lines are left out. Walks back only as far as the page needs.
-    public func entries(matching kinds: Set<MessageKind>, limit: Int, before id: Int?) -> [LogEntry] {
+    /// included, parts of composed lines are left out. Walks back only as far as the page needs, and
+    /// never to `after` or below.
+    public func entries(
+        matching kinds: Set<MessageKind>, limit: Int, before id: Int?, after: Int? = nil
+    ) -> [LogEntry] {
         guard limit > 0, !slots.isEmpty else { return [] }
         let newest = firstID + slots.count - 1
         var current = min(newest, (id ?? newest + 1) - 1)
+        let oldest = max(firstID, after.map { $0 + 1 } ?? firstID)
         var page: [LogEntry] = []
-        while current >= firstID, page.count < limit {
+        while current >= oldest, page.count < limit {
             let slot = slots[(head + (current - firstID)) % slots.count]
             if !slot.isPart, slot.entry.isGap || slot.entry.message.kind.map(kinds.contains) == true {
                 page.append(slot.entry)

@@ -158,6 +158,7 @@ private struct HiddenStrip: View {
                     .fontWeight(.semibold)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                PanelStatusView(panel: panel, isCompact: true)
             }
             .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -169,6 +170,6 @@ private struct HiddenStrip: View {
         .buttonStyle(.plain)
         .help("Show the panel of \(panel.name)")
         .accessibilityLabel("Show \(panel.name)")
-        .accessibilityValue(panel.lampValue)
+        .accessibilityValue(panel.spokenStatus)
     }
 }

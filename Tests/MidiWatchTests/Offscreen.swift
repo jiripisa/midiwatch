@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -50,18 +51,23 @@ final class Offscreen {
 
         func alpha(_ x: Int, _ y: Int) -> Int { Int(bytes[(y * width + x) * 4 + 3]) }
 
-        func writePNG(_ url: URL) {
+        private var cgImage: CGImage {
             let info = CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedFirst.rawValue).union(.byteOrder32Little)
             let provider = CGDataProvider(data: Data(bytes) as CFData)!
-            let image = CGImage(
+            return CGImage(
                 width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info, provider: provider,
                 decode: nil, shouldInterpolate: false, intent: .defaultIntent
             )!
+        }
+
+        func writePNG(_ url: URL) {
             let file = CGImageDestinationCreateWithURL(url as CFURL, UTType.png.identifier as CFString, 1, nil)!
-            CGImageDestinationAddImage(file, image, nil)
+            CGImageDestinationAddImage(file, cgImage, nil)
             CGImageDestinationFinalize(file)
         }
+
+        func nsImage(size: CGSize) -> NSImage { NSImage(cgImage: cgImage, size: size) }
     }
 
     static let device = MTLCreateSystemDefaultDevice()

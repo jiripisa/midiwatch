@@ -14,6 +14,14 @@ struct Renaming: Equatable {
     var text: String
 }
 
+/// A knob whose name is being edited, in one of the sections that show it.
+struct KnobRenaming: Equatable {
+    let port: PortID
+    let section: SectionID
+    let knob: KnobKey
+    var text: String
+}
+
 /// Why no panel is shown on the canvas.
 enum EmptyCanvas {
     /// There is nothing to monitor.
@@ -44,6 +52,7 @@ final class MonitorModel {
     private(set) var scrollRequest: ScrollRequest?
     /// Kept here rather than in the view, so that it is not lost with that.
     var renaming: Renaming?
+    var knobRenaming: KnobRenaming?
     /// The port whose clock makes the grid of the rolls; nil when the grid is in seconds.
     private(set) var gridPort: PortID?
     /// The selected ports that have sent a clock, in the order they were first seen.
@@ -65,6 +74,7 @@ final class MonitorModel {
     @ObservationIgnored private var follow = FollowActivity()
     /// As of the last refresh.
     @ObservationIgnored private var time: DisplayTime
+    @ObservationIgnored private var wallClock = WallClock()
 
     /// Does not start monitoring. `sources` lists the sources there are now.
     init(
@@ -184,6 +194,36 @@ final class MonitorModel {
         renaming = nil
     }
 
+    /// The user's name of a knob, or the standard one; nil when it has none.
+    func name(of knob: KnobKey, on port: PortID) -> String? {
+        settings[port][knob] ?? Formatting.standardName(knob.control)
+    }
+
+    /// An empty name, or the standard one, removes the user's.
+    func rename(_ knob: KnobKey, on port: PortID, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        settings[port][knob] = name.isEmpty || name == Formatting.standardName(knob.control) ? nil : name
+    }
+
+    /// Takes a rename of another knob that is in progress.
+    func beginRename(_ knob: KnobKey, in section: SectionID, on port: PortID) {
+        commitKnobRename()
+        knobRenaming = KnobRenaming(port: port, section: section, knob: knob, text: name(of: knob, on: port) ?? "")
+    }
+
+    /// Takes the rename of a knob that is in progress, if it is one of `knob` there; of any without one.
+    func commitKnobRename(_ knob: KnobKey? = nil, in section: SectionID? = nil, on port: PortID? = nil) {
+        guard let current = knobRenaming, knob == nil || current.knob == knob,
+              section == nil || current.section == section, port == nil || current.port == port
+        else { return }
+        knobRenaming = nil
+        rename(current.knob, on: current.port, to: current.text)
+    }
+
+    func cancelKnobRename() {
+        knobRenaming = nil
+    }
+
     /// The user began or ended to scroll the canvas.
     func userScrolling(_ isScrolling: Bool) {
         follow.userScrolling(isScrolling, now: ProcessInfo.processInfo.systemUptime)
@@ -203,6 +243,7 @@ final class MonitorModel {
     /// the app quits.
     func saveSettings() {
         commitRename()
+        commitKnobRename()
         store.flush()
     }
 
@@ -238,6 +279,8 @@ final class MonitorModel {
         }
         // After reading, so that no message is newer.
         let now = engine.now
+        // While stopped, `now` stands still.
+        if isRunning { wallClock.sample(host: now, wall: Date.now.timeIntervalSince1970) }
         updateGrid(now)
         for panel in ports.values {
             if panel.rebuildIfNeeded(time: time) { hasChanged = true }
@@ -255,14 +298,17 @@ final class MonitorModel {
         section.frozenTime ?? DisplayTime(now: engine.now, grid: time.grid)
     }
 
-    /// A page of a port's log, newest first, starting below the entry `before`. It has the kinds the
-    /// filter lets through; that of a muted panel ends where it was muted.
-    func log(_ port: PortID, limit: Int, before: Int? = nil) -> [LogEntry] {
+    /// A page of a port's log, newest first, starting below the entry `before` and ending above `after`.
+    /// It has the kinds the filter lets through; that of a muted panel ends where it was muted.
+    func log(_ port: PortID, limit: Int, before: Int? = nil, after: Int? = nil) -> [LogEntry] {
         let kinds = settings[port].enabledKinds
         var end = before
         if let newest = ports[port]?.newestLogEntry { end = min(end ?? .max, newest + 1) }
-        return engine.read(port) { $0.history.entries(matching: kinds, limit: limit, before: end) } ?? []
+        return engine.read(port) { $0.history.entries(matching: kinds, limit: limit, before: end, after: after) } ?? []
     }
+
+    /// When a message arrived; nil before anything was monitored.
+    func date(of time: Double) -> Date? { wallClock.date(of: time) }
 
     /// The given entries, for the raw messages of a composed line; those that are no longer kept are left out.
     func logEntries(_ port: PortID, ids: [Int]) -> [LogEntry] {
