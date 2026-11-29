@@ -1,0 +1,130 @@
+import Synchronization
+
+/// A lock-free queue between one producer (CoreMIDI's receive thread) and one consumer (the
+/// thread that processes the messages). All storage is allocated in `init`.
+///
+/// The ring never drops what it holds: when it is full, the new packet is rejected and counted.
+///
+/// At most one thread at a time may push, and at most one may drain or discard.
+public final class PacketRing: @unchecked Sendable {
+
+    /// The end the receive callback writes to. It does not keep the ring alive.
+    package let producer: PacketRingProducer
+
+    /// `capacity` is the number of packets the ring can hold; it must be a power of two.
+    public init(capacity: Int = 32_768) {
+        precondition(capacity > 0 && capacity & (capacity - 1) == 0, "the capacity must be a power of two")
+        let storage = UnsafeMutablePointer<RingStorage>.allocate(capacity: 1)
+        storage.initialize(to: RingStorage(capacity: capacity))
+        producer = PacketRingProducer(storage: storage)
+    }
+
+    deinit {
+        producer.storage.deinitialize(count: 1)
+        producer.storage.deallocate()
+    }
+
+    /// Adds a packet; false means the ring was full, and the packet was counted in `lost`.
+    public func push(_ p: RawPacket) -> Bool {
+        producer.push(p)
+    }
+
+    /// Hands over, in order, the packets present when the call began, and returns their number.
+    /// Packets that arrive meanwhile wait for the next call, so a busy producer cannot hold the
+    /// consumer here. `body` must not drain the ring itself.
+    public func drain(_ body: (RawPacket) -> Void) -> Int {
+        let storage = producer.storage
+        // Relaxed: only this thread writes `head`.
+        var head = storage.pointee.head.load(ordering: .relaxed)
+        // Acquire, see `RingStorage`.
+        let tail = storage.pointee.tail.load(ordering: .acquiring)
+        let count = Int(tail &- head)
+        while head != tail {
+            let packet = storage.pointee.slots[Int(head & storage.pointee.mask)]
+            head &+= 1
+            // Release after each packet, not at the end: a slow body must not keep slots that
+            // are already copied out from the producer.
+            storage.pointee.head.store(head, ordering: .releasing)
+            body(packet)
+        }
+        return count
+    }
+
+    /// Drops everything present. A consumer operation, like `drain`; nothing counts as lost.
+    public func discardAll() {
+        let storage = producer.storage
+        storage.pointee.head.store(storage.pointee.tail.load(ordering: .acquiring), ordering: .releasing)
+    }
+
+    /// Packets rejected because the ring was full, since the ring was created. Any thread may read it.
+    public var lost: Int {
+        // Relaxed: a counter on its own, no other memory depends on it.
+        producer.storage.pointee.lost.load(ordering: .relaxed)
+    }
+}
+
+/// The writing end of a `PacketRing` as a plain pointer, so that the realtime callback can use it
+/// without touching any reference count. It is valid only as long as its ring lives.
+package struct PacketRingProducer: @unchecked Sendable {
+
+    fileprivate let storage: UnsafeMutablePointer<RingStorage>
+
+    fileprivate init(storage: UnsafeMutablePointer<RingStorage>) {
+        self.storage = storage
+    }
+
+    /// The producer as an opaque pointer, and back.
+    package var address: UnsafeMutableRawPointer { UnsafeMutableRawPointer(storage) }
+
+    package init(address: UnsafeMutableRawPointer) {
+        storage = address.assumingMemoryBound(to: RingStorage.self)
+    }
+
+    /// Realtime safe: no locks, allocation or reference counting. False means full.
+    package func push(_ p: RawPacket) -> Bool {
+        // Relaxed: only this thread writes `tail`.
+        let tail = storage.pointee.tail.load(ordering: .relaxed)
+        // Acquire, see `RingStorage`.
+        let head = storage.pointee.head.load(ordering: .acquiring)
+        guard tail &- head <= storage.pointee.mask else {
+            storage.pointee.lost.add(1, ordering: .relaxed)
+            return false
+        }
+        storage.pointee.slots[Int(tail & storage.pointee.mask)] = p
+        storage.pointee.tail.store(tail &+ 1, ordering: .releasing)
+        return true
+    }
+}
+
+/// `tail` counts the packets ever pushed and `head` those ever taken; the difference is the fill
+/// level, and the slot of packet n is n modulo the capacity.
+///
+/// Two release/acquire pairs are all the ordering the ring needs:
+/// - `tail`: the producer writes the slot, then stores `tail` with release. A consumer that reads
+///   this `tail` with acquire therefore sees the whole packet.
+/// - `head`: the consumer copies the slot out, then stores `head` with release. A producer that
+///   reads this `head` with acquire therefore overwrites the slot only after the copy is done.
+///
+/// Each side may see an old value of the other's index. That is safe: the consumer then finds
+/// fewer packets and the producer less room than there is, never more. As each index has a single
+/// writer and only grows, no total order between the two (sequential consistency) is needed.
+private struct RingStorage: ~Copyable {
+
+    let head = Atomic<UInt>(0)
+    let tail = Atomic<UInt>(0)
+    let lost = Atomic<Int>(0)
+    let mask: UInt
+    let slots: UnsafeMutablePointer<RawPacket>
+
+    init(capacity: Int) {
+        mask = UInt(capacity - 1)
+        slots = .allocate(capacity: capacity)
+        // Writing every slot also makes the memory resident, so the first pushes on the
+        // realtime thread do not fault pages in.
+        slots.initialize(repeating: RawPacket(timestamp: 0, wordCount: 0, words: (0, 0, 0, 0)), count: capacity)
+    }
+
+    deinit {
+        slots.deallocate()
+    }
+}
