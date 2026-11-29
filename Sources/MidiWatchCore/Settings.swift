@@ -83,9 +83,9 @@ public struct SectionSettings: Codable, Equatable, Sendable {
             isMuted: try values.value(.isMuted, or: defaults.isMuted),
             isHidden: try values.decodeIfPresent(Bool.self, forKey: .isHidden),
             rollOpen: try values.value(.rollOpen, or: defaults.rollOpen),
-            view: try values.value(.view, or: defaults.view),
+            view: try values.known(.view, or: defaults.view),
             window: try values.value(.window, or: defaults.window),
-            range: try values.value(.range, or: defaults.range)
+            range: try values.known(.range, or: defaults.range)
         )
     }
 
@@ -124,7 +124,8 @@ public struct PortSettings: Codable, Equatable, Sendable {
         let defaults = PortSettings()
         self.init(
             displayName: try values.decodeIfPresent(String.self, forKey: .displayName),
-            enabledKinds: try values.value(.enabledKinds, or: defaults.enabledKinds),
+            enabledKinds: try values.decodeIfPresent([String].self, forKey: .enabledKinds)
+                .map { Set($0.compactMap(MessageKind.init(rawValue:))) } ?? defaults.enabledKinds,
             isMuted: try values.value(.isMuted, or: defaults.isMuted),
             isHidden: try values.value(.isHidden, or: defaults.isHidden),
             sections: try values.value(.sections, or: defaults.sections),
@@ -251,6 +252,11 @@ private extension KeyedDecodingContainer {
     func value<T: Decodable>(_ key: Key, or defaultValue: T) throws -> T {
         try decodeIfPresent(T.self, forKey: key) ?? defaultValue
     }
+
+    /// The default also for a value that only a newer version of the app knows.
+    func known<T: RawRepresentable<String>>(_ key: Key, or defaultValue: T) throws -> T {
+        try decodeIfPresent(String.self, forKey: key).flatMap(T.init(rawValue:)) ?? defaultValue
+    }
 }
 
 // MARK: - The store
@@ -264,10 +270,30 @@ public final class SettingsStore: Sendable {
         var settings: AppSettings
     }
 
+    /// What is done with files, or what a test puts in its place.
+    struct Files: Sendable {
+        var read: @Sendable (URL) throws -> Data = { try Data(contentsOf: $0) }
+        var write: @Sendable (Data, URL) throws -> Void = { try $0.write(to: $1, options: .atomic) }
+        /// Fails when there is something at the new place.
+        var move: @Sendable (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }
+    }
+
     private let directory: URL
     private let delay: Double
-    private let pending = Mutex<AppSettings?>(nil)
-    /// All writing happens here.
+    private let retryDelay: Double
+    private let files: Files
+    private struct State {
+        /// What is to be written, nil when all is.
+        var pending: AppSettings?
+        /// `writePending` will run by itself. As it is cleared before `pending` is taken, a save
+        /// that comes later always finds a run to come or asks for one.
+        var isScheduled = false
+        /// The file could not be read, or not be understood, and must not be written over.
+        var mustMoveAside = false
+    }
+
+    private let state = Mutex(State())
+    /// All reading and writing happens here.
     private let queue = DispatchQueue(label: "MidiWatch.SettingsStore", qos: .utility)
     private static let log = Logger(subsystem: "MidiWatch", category: "Settings")
 
@@ -277,63 +303,117 @@ public final class SettingsStore: Sendable {
     }
 
     /// Changes within `delay` seconds are written together.
-    public init(directory: URL = defaultDirectory, delay: Double = 0.5) {
+    public convenience init(directory: URL = defaultDirectory, delay: Double = 0.5) {
+        self.init(directory: directory, delay: delay, retryDelay: 5, files: Files())
+    }
+
+    init(directory: URL, delay: Double, retryDelay: Double, files: Files) {
         self.directory = directory
         self.delay = delay
+        self.retryDelay = retryDelay
+        self.files = files
     }
 
     private var file: URL { directory.appending(path: "settings.json", directoryHint: .notDirectory) }
 
-    /// The defaults if there is no file, and also if it cannot be understood; that file is then
-    /// kept as `settings.json.bad`.
+    /// The defaults if there is no file. Also if it cannot be understood, which moves it to
+    /// `settings.json.bad` (or `.bad.2` and so on, earlier ones are kept), and if it cannot be read.
+    /// Then it stays until there is something to save, as it may be readable the next time. What
+    /// cannot be moved is not written over.
     public func load() -> AppSettings {
-        do {
-            let file = try JSONDecoder().decode(File.self, from: try Data(contentsOf: file))
-            if file.version == File.currentVersion { return file.settings }
-            Self.log.error("unknown settings version \(file.version)")
-        } catch CocoaError.fileReadNoSuchFile {
+        queue.sync {
+            state.withLock { $0.mustMoveAside = false }
+            let data: Data
+            do {
+                data = try files.read(file)
+            } catch CocoaError.fileReadNoSuchFile {
+                return AppSettings()
+            } catch {
+                Self.log.error("settings not read: \(error)")
+                state.withLock { $0.mustMoveAside = true }
+                return AppSettings()
+            }
+            do {
+                let file = try JSONDecoder().decode(File.self, from: data)
+                if file.version == File.currentVersion { return file.settings }
+                Self.log.error("unknown settings version \(file.version)")
+            } catch {
+                Self.log.error("damaged settings: \(error)")
+            }
+            state.withLock { $0.mustMoveAside = true }
+            do {
+                try moveAsideIfNeeded()
+            } catch {
+                Self.log.error("damaged settings not moved: \(error)")
+            }
             return AppSettings()
-        } catch {
-            Self.log.error("damaged settings: \(error)")
         }
-        let bad = file.appendingPathExtension("bad")
-        do {
-            try? FileManager.default.removeItem(at: bad)
-            try FileManager.default.moveItem(at: file, to: bad)
-        } catch {
-            Self.log.error("damaged settings not kept: \(error)")
-        }
-        return AppSettings()
     }
 
-    /// Writes `settings` soon, and atomically.
+    /// Writes `settings` soon, and atomically. A write that fails is tried again.
     public func save(_ settings: AppSettings) {
-        let isFirst = pending.withLock { pending in
-            defer { pending = settings }
-            return pending == nil
-        }
-        // Holds on to the store until the settings are written.
-        if isFirst { queue.asyncAfter(deadline: .now() + delay) { self.writePending() } }
+        state.withLock { $0.pending = settings }
+        schedule(after: delay)
     }
 
-    /// Writes what is still to be written; when it returns, that is done. For when the app quits.
+    /// Writes what is still to be written; when it returns, that is done, or has failed. For when
+    /// the app quits.
     public func flush() {
         queue.sync { writePending() }
     }
 
+    private func schedule(after delay: Double) {
+        let isNew = state.withLock { state in
+            defer { state.isScheduled = true }
+            return !state.isScheduled
+        }
+        guard isNew else { return }
+        // Holds on to the store until the settings are written.
+        queue.asyncAfter(deadline: .now() + delay) {
+            self.state.withLock { $0.isScheduled = false }
+            self.writePending()
+        }
+    }
+
     private func writePending() {
-        guard let settings = pending.withLock({ $0 }) else { return }
+        let taken = state.withLock { state in
+            defer { state.pending = nil }
+            return state.pending
+        }
+        guard let settings = taken else { return }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let data = try encoder.encode(File(settings: settings))
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try data.write(to: file, options: .atomic)
+            try moveAsideIfNeeded()
+            try files.write(data, file)
         } catch {
-            // It stays pending for the next flush.
             Self.log.error("settings not saved: \(error)")
-            return
+            // Unless newer ones came meanwhile.
+            state.withLock { state in
+                if state.pending == nil { state.pending = settings }
+            }
+            schedule(after: retryDelay)
         }
-        pending.withLock { if $0 == settings { $0 = nil } }
+    }
+
+    private func moveAsideIfNeeded() throws {
+        guard state.withLock({ $0.mustMoveAside }) else { return }
+        let bad = file.appendingPathExtension("bad")
+        var target = bad, number = 1
+        while true {
+            do {
+                try files.move(file, target)
+                break
+            } catch CocoaError.fileWriteFileExists {
+                number += 1
+                target = bad.appendingPathExtension(String(number))
+            } catch CocoaError.fileNoSuchFile, CocoaError.fileReadNoSuchFile {
+                // It has gone by itself.
+                break
+            }
+        }
+        state.withLock { $0.mustMoveAside = false }
     }
 }

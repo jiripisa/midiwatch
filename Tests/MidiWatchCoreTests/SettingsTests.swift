@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import MidiWatchCore
 
@@ -248,7 +249,33 @@ struct SettingsStoreTests {
     }
 
     private func file(_ directory: URL) -> URL { directory.appending(path: "settings.json") }
-    private func bad(_ directory: URL) -> URL { directory.appending(path: "settings.json.bad") }
+    private func bad(_ directory: URL, _ number: Int = 1) -> URL {
+        directory.appending(path: "settings.json.bad" + (number > 1 ? ".\(number)" : ""))
+    }
+
+    private func exists(_ file: URL) -> Bool { FileManager.default.fileExists(atPath: file.path) }
+
+    private func write(_ content: String, to file: URL) throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(content.utf8).write(to: file)
+    }
+
+    private func permissions(_ mode: Int, _ file: URL) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+    }
+
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition() {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+
+    private func saved(in directory: URL) -> AppSettings { SettingsStore(directory: directory).load() }
+
+    private struct Failure: Error {}
 
     private func muted(_ n: Int32) -> AppSettings {
         var settings = AppSettings()
@@ -314,7 +341,6 @@ struct SettingsStoreTests {
         #"{"version": 1}"#,
         #"{"version": 1, "settings": {"sidebarVisible": "yes"}}"#,
         #"{"version": 1, "settings": {"ports": {"x": {}}}}"#,
-        #"{"version": 1, "settings": {"ports": {"1": {"settings": {"enabledKinds": ["unheardOf"]}}}}}"#,
     ])
     func damaged(content: String) async throws {
         try await withDirectory { directory in
@@ -323,13 +349,14 @@ struct SettingsStoreTests {
             try Data(content.utf8).write(to: file(directory))
             let store = SettingsStore(directory: directory)
             #expect(store.load() == AppSettings())
-            let kept = try Data(contentsOf: bad(directory))
-            #expect(kept == Data(content.utf8))
+            // The earlier backup stays as it was.
+            let older = try Data(contentsOf: bad(directory)), kept = try Data(contentsOf: bad(directory, 2))
+            #expect(older == Data("older".utf8) && kept == Data(content.utf8))
             #expect(!FileManager.default.fileExists(atPath: file(directory).path))
             store.save(muted(1))
             store.flush()
             #expect(store.load() == muted(1))
-            let stillKept = try Data(contentsOf: bad(directory))
+            let stillKept = try Data(contentsOf: bad(directory, 2))
             #expect(stillKept == kept)
         }
     }
@@ -347,6 +374,218 @@ struct SettingsStoreTests {
             try FileManager.default.removeItem(at: URL(filePath: parent.path + "/MidiWatch"))
             store.flush()
             #expect(store.load() == muted(1))
+        }
+    }
+
+    // MARK: Nothing gets lost on the way to the disk
+
+    @Test("A save that comes during a write is written too, without a flush", arguments: [false, true])
+    func saveDuringWrite(fails: Bool) async throws {
+        try await withDirectory { directory in
+            let box = Mutex<SettingsStore?>(nil)
+            let count = Atomic<Int>(0)
+            var files = SettingsStore.Files()
+            let write = files.write
+            let newer = muted(2)
+            files.write = { data, url in
+                if count.add(1, ordering: .relaxed).oldValue == 0 {
+                    box.withLock { $0 }?.save(newer)
+                    if fails { throw Failure() }
+                }
+                try write(data, url)
+            }
+            let store = SettingsStore(directory: directory, delay: 0.05, retryDelay: 60, files: files)
+            box.withLock { $0 = store }
+            store.save(muted(1))
+            #expect(await eventually { count.load(ordering: .relaxed) == 2 && saved(in: directory) == newer })
+            // And so is the next one.
+            store.save(muted(3))
+            #expect(await eventually { saved(in: directory) == muted(3) })
+            box.withLock { $0 = nil }
+        }
+    }
+
+    @Test("A write that failed is tried again by itself, with what is newest then")
+    func retry() async throws {
+        try await withDirectory { directory in
+            let attempts = Atomic<Int>(0)
+            var files = SettingsStore.Files()
+            let write = files.write
+            files.write = { data, url in
+                if attempts.add(1, ordering: .relaxed).oldValue < 2 { throw Failure() }
+                try write(data, url)
+            }
+            let store = SettingsStore(directory: directory, delay: 0.02, retryDelay: 0.1, files: files)
+            store.save(muted(1))
+            #expect(await eventually { attempts.load(ordering: .relaxed) >= 1 })
+            #expect(!exists(file(directory)))
+            #expect(await eventually { exists(file(directory)) })
+            #expect(saved(in: directory) == muted(1) && attempts.load(ordering: .relaxed) == 3)
+            store.save(muted(2))
+            #expect(await eventually { saved(in: directory) == muted(2) })
+        }
+    }
+
+    @Test("A save after a failed write is written, and not replaced by the older settings")
+    func saveAfterFailure() async throws {
+        try await withDirectory { directory in
+            let attempts = Atomic<Int>(0)
+            var files = SettingsStore.Files()
+            let write = files.write
+            files.write = { data, url in
+                if attempts.add(1, ordering: .relaxed).oldValue == 0 { throw Failure() }
+                try write(data, url)
+            }
+            let store = SettingsStore(directory: directory, delay: 0.02, retryDelay: 0.2, files: files)
+            store.save(muted(1))
+            #expect(await eventually { attempts.load(ordering: .relaxed) == 1 })
+            store.save(muted(2))
+            #expect(await eventually { saved(in: directory) == muted(2) })
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(saved(in: directory) == muted(2) && attempts.load(ordering: .relaxed) == 2)
+        }
+    }
+
+    @Test("Retries wait in between")
+    func retriesWait() async throws {
+        try await withDirectory { directory in
+            let attempts = Atomic<Int>(0)
+            var files = SettingsStore.Files()
+            let isFailing = Atomic<Bool>(true)
+            files.write = { _, _ in
+                attempts.add(1, ordering: .relaxed)
+                if isFailing.load(ordering: .relaxed) { throw Failure() }
+            }
+            let store = SettingsStore(directory: directory, delay: 0.01, retryDelay: 0.1, files: files)
+            store.save(muted(1))
+            try await Task.sleep(for: .milliseconds(450))
+            #expect((2...5).contains(attempts.load(ordering: .relaxed)))
+            isFailing.store(false, ordering: .relaxed)
+            store.flush()
+        }
+    }
+
+    @Test("Hundreds of saves during the delay and the writes, then one more: that one is on the disk")
+    func manySaves() async throws {
+        try await withDirectory { directory in
+            let store = SettingsStore(directory: directory, delay: 0.1)
+            for n in 1...300 {
+                store.save(muted(Int32(n)))
+                try await Task.sleep(for: .milliseconds(8))
+            }
+            store.save(muted(1000))
+            #expect(await eventually { exists(file(directory)) && saved(in: directory) == muted(1000) })
+        }
+    }
+
+    // MARK: Nothing gets lost in reading
+
+    @Test("Values of a newer version are left out, everything else is kept")
+    func unknownValues() async throws {
+        try await withDirectory { directory in
+            let section = #"{"view": "spiral", "range": "full256", "rollOpen": true, "window": 24}"#
+            let port = #"{"displayName": "TEO-5", "enabledKinds": ["notes", "unheardOf"], "sections": {"all": \#(section)}}"#
+            let content = #"{"version": 1, "settings": {"sidebarVisible": false, "ports": {"1": {"settings": \#(port)}}}}"#
+            try write(content, to: file(directory))
+            let settings = SettingsStore(directory: directory).load()
+            #expect(!settings.sidebarVisible && settings[id(1)].displayName == "TEO-5")
+            #expect(settings[id(1)].enabledKinds == [.notes])
+            #expect(settings[id(1)][.all] == SectionSettings(rollOpen: true, window: 24))
+            let after = try String(contentsOf: file(directory), encoding: .utf8)
+            #expect(after == content && !exists(bad(directory)))
+        }
+    }
+
+    @Test("A file that cannot be read stays; saving moves it aside first")
+    func unreadable() async throws {
+        try await withDirectory { directory in
+            try write("precious", to: file(directory))
+            try permissions(0o000, file(directory))
+            let store = SettingsStore(directory: directory)
+            #expect(store.load() == AppSettings())
+            #expect(exists(file(directory)) && !exists(bad(directory)))
+            store.save(muted(1))
+            store.flush()
+            #expect(saved(in: directory) == muted(1))
+            try permissions(0o600, bad(directory))
+            let kept = try String(contentsOf: bad(directory), encoding: .utf8)
+            #expect(kept == "precious")
+            // That is done once.
+            store.save(muted(2))
+            store.flush()
+            #expect(saved(in: directory) == muted(2) && !exists(bad(directory, 2)))
+        }
+    }
+
+    @Test("A file that could not be read once is read the next time, if nothing was saved")
+    func unreadableOnce() async throws {
+        try await withDirectory { directory in
+            let first = SettingsStore(directory: directory)
+            first.save(muted(1))
+            first.flush()
+            var files = SettingsStore.Files()
+            files.read = { _ in throw CocoaError(.fileReadUnknown) }
+            let failing = SettingsStore(directory: directory, delay: 1, retryDelay: 1, files: files)
+            #expect(failing.load() == AppSettings())
+            failing.flush()
+            #expect(saved(in: directory) == muted(1))
+        }
+    }
+
+    @Test("While the original cannot be moved aside, nothing is written over it", arguments: [true, false])
+    func cannotMove(isReadable: Bool) async throws {
+        try await withDirectory { directory in
+            try write("precious", to: file(directory))
+            let isMovable = Atomic<Bool>(false)
+            let moves = Atomic<Int>(0)
+            var files = SettingsStore.Files()
+            let move = files.move
+            files.move = { from, to in
+                moves.add(1, ordering: .relaxed)
+                if !isMovable.load(ordering: .relaxed) { throw Failure() }
+                try move(from, to)
+            }
+            if !isReadable { files.read = { _ in throw CocoaError(.fileReadUnknown) } }
+            let store = SettingsStore(directory: directory, delay: 0.02, retryDelay: 0.1, files: files)
+            #expect(store.load() == AppSettings())
+            let before = moves.load(ordering: .relaxed)
+            store.save(muted(1))
+            store.flush()
+            #expect(await eventually { moves.load(ordering: .relaxed) > before })
+            let untouched = try String(contentsOf: file(directory), encoding: .utf8)
+            #expect(untouched == "precious")
+            isMovable.store(true, ordering: .relaxed)
+            #expect(await eventually { exists(bad(directory)) && exists(file(directory)) })
+            let kept = try String(contentsOf: bad(directory), encoding: .utf8)
+            #expect(kept == "precious" && saved(in: directory) == muted(1))
+        }
+    }
+
+    @Test("A file that could not be read and is gone when it is to be moved does not keep from saving")
+    func goneMeanwhile() async throws {
+        try await withDirectory { directory in
+            try write("precious", to: file(directory))
+            try permissions(0o000, file(directory))
+            let store = SettingsStore(directory: directory)
+            #expect(store.load() == AppSettings())
+            try FileManager.default.removeItem(at: file(directory))
+            store.save(muted(1))
+            store.flush()
+            #expect(saved(in: directory) == muted(1) && !exists(bad(directory)))
+        }
+    }
+
+    @Test("Every damaged file is kept")
+    func backups() async throws {
+        try await withDirectory { directory in
+            for n in 1...4 {
+                try write("damaged \(n)", to: file(directory))
+                #expect(saved(in: directory) == AppSettings())
+            }
+            for n in 1...4 {
+                let kept = try String(contentsOf: bad(directory, n), encoding: .utf8)
+                #expect(kept == "damaged \(n)")
+            }
         }
     }
 }
