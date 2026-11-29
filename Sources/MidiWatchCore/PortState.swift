@@ -87,14 +87,17 @@ public struct PortState: Sendable {
         self.history = history
     }
 
-    public mutating func apply(_ p: RawPacket, seconds: Double) {
-        guard let message = UMPDecoder.decode(p), message != .activeSensing else { return }
+    /// False for what is no activity and changes nothing: Active Sensing, and utility messages and
+    /// NOOP. A fragment of a SysEx is activity, although the state shows it only when it is whole.
+    @discardableResult
+    public mutating func apply(_ p: RawPacket, seconds: Double) -> Bool {
+        guard let message = UMPDecoder.decode(p), message != .activeSensing else { return false }
         if case .sysExFragment = message {
             if let bytes = sysEx.feed(message) {
                 store(.sysEx(bytes), at: seconds)
                 seenKinds[.sysEx] = seconds
             }
-            return
+            return true
         }
         if let kind = message.kind { seenKinds[kind] = seconds }
         switch message {
@@ -110,6 +113,7 @@ public struct PortState: Sendable {
         } else if message != .clock {
             store(message, at: seconds)
         }
+        return true
     }
 
     /// Ends the sounding notes at `at` and clears the poly pressure of every channel.

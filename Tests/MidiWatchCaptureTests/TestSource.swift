@@ -44,6 +44,8 @@ final class TestSource: @unchecked Sendable {
         self.endpoint = endpoint
     }
 
+    var isMIDI2: Bool { protocolID == ._2_0 }
+
     deinit { dispose() }
 
     func dispose() {
@@ -65,6 +67,20 @@ final class TestSource: @unchecked Sendable {
             current = MIDIEventListAdd(list, size, current, timestamp, words.count, words)
         }
         let status = MIDIReceivedEventList(endpoint, list)
+        precondition(status == noErr, "event list not sent: \(status)")
+    }
+
+    /// Sends one message as an event list of its own, as cheaply as a driver does it.
+    func send(message words: (UInt32, UInt32), count: Int) {
+        var list = MIDIEventList()
+        let packet = MIDIEventListInit(&list, protocolID)
+        withUnsafeBytes(of: words) {
+            _ = MIDIEventListAdd(
+                &list, MemoryLayout<MIDIEventList>.size, packet, mach_absolute_time(),
+                count, $0.bindMemory(to: UInt32.self).baseAddress!
+            )
+        }
+        let status = MIDIReceivedEventList(endpoint, &list)
         precondition(status == noErr, "event list not sent: \(status)")
     }
 

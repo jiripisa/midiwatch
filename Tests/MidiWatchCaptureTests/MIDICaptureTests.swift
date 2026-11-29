@@ -154,7 +154,8 @@ struct MIDICaptureTests {
         let gone = TestSource(._1_0)
         gone.dispose()
         let capture = MIDICapture {}
-        #expect(throws: MIDICaptureError.sourceNotFound(gone.id)) { try capture.connect(gone.id) }
+        #expect(throws: CaptureError.sourceNotFound(gone.id)) { try capture.connect(gone.id) }
+        #expect(capture.linkStatus(gone.id) == nil)
         capture.disconnect(gone.id)
     }
 
@@ -174,6 +175,75 @@ struct MIDICaptureTests {
         again.send([[0x20B0_0101]])
         #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
         #expect(try capture.connect(source.id) === ring)
+    }
+
+    @Test("Connecting a port whose source is away returns its ring, which the source comes back to")
+    func connectWhileAway() async throws {
+        let source = TestSource(._1_0)
+        let capture = MIDICapture {}
+        let ring = try capture.connect(source.id)
+        #expect(capture.linkStatus(source.id) == .linked)
+        source.dispose()
+        #expect(try capture.connect(source.id) === ring)
+        #expect(capture.linkStatus(source.id) == .waiting)
+        #expect(try capture.connect(source.id) === ring)
+
+        let again = TestSource(._1_0, id: source.id)
+        defer { again.dispose() }
+        #expect(await waitUntil { capture.linkStatus(source.id) == .linked })
+        again.send([[0x20B0_0101]])
+        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
+        capture.disconnect(source.id)
+        #expect(capture.linkStatus(source.id) == nil)
+    }
+
+    @Test("A source that cannot be linked again is reported, and connecting the port tries again")
+    func failedRelink() async throws {
+        let isRefused = Counter()
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let capture = MIDICapture(onSetupChanged: {}, connectSource: { port, endpoint, refCon in
+            isRefused.value.isMultiple(of: 2) ? MIDIPortConnectSource(port, endpoint, refCon) : OSStatus(kMIDIServerStartErr)
+        })
+        let ring = try capture.connect(source.id)
+        isRefused.increment()
+        source.setProtocol(._2_0)
+        #expect(await waitUntil { capture.linkStatus(source.id) == .failed })
+        #expect(try capture.connect(source.id) === ring)
+        #expect(capture.linkStatus(source.id) == .failed)
+
+        isRefused.increment()
+        #expect(try capture.connect(source.id) === ring)
+        #expect(capture.linkStatus(source.id) == .linked)
+        source.send([[0x40B0_4A00, 0x8765_4321]], as: ._2_0)
+        #expect(collect(ring, 1).map(words) == [[0x40B0_4A00, 0x8765_4321]])
+    }
+
+    @Test("A failed link whose source goes away waits for it")
+    func failedThenAway() async throws {
+        let isRefused = Counter()
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let capture = MIDICapture(onSetupChanged: {}, connectSource: { port, endpoint, refCon in
+            isRefused.value == 0 ? MIDIPortConnectSource(port, endpoint, refCon) : OSStatus(kMIDIServerStartErr)
+        })
+        _ = try capture.connect(source.id)
+        isRefused.increment()
+        source.setProtocol(._2_0)
+        #expect(await waitUntil { capture.linkStatus(source.id) == .failed })
+        source.dispose()
+        #expect(await waitUntil { capture.linkStatus(source.id) == .waiting })
+    }
+
+    @Test("A new port that cannot be linked is an error and does not stay connected")
+    func failedFirstLink() {
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let capture = MIDICapture(onSetupChanged: {}, connectSource: { _, _, _ in OSStatus(kMIDIServerStartErr) })
+        #expect(throws: CaptureError.connectionFailed(source.id, OSStatus(kMIDIServerStartErr))) {
+            try capture.connect(source.id)
+        }
+        #expect(capture.linkStatus(source.id) == nil)
     }
 
     @Test("Connecting at once after a source came back does not wait for the notification")
@@ -257,7 +327,7 @@ struct MIDICaptureTests {
 
         let vanished = try openGate()
         source.dispose()
-        #expect(throws: MIDICaptureError.self) { try capture.connect(source.id) }
+        _ = try capture.connect(source.id)
         #expect(vanished.enter() == nil)
     }
 

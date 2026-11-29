@@ -564,4 +564,18 @@ struct PortStateTests {
         s.apply(cc(38, 1), seconds: 3.001)
         #expect(entries(s).first?.rawIDs == [4, 5, 6])
     }
+
+    @Test("apply says what is activity: all but Active Sensing, utility messages and NOOP")
+    func activity() {
+        var s = PortState()
+        // Active Sensing, NOOP; clock, a CC, Start, and the start of a SysEx, which is not shown yet.
+        let packets = [
+            packet(0x10FE_0000), packet(0),
+            packet(0x10F8_0000), cc(74, 1), packet(0x10FA_0000), packet(0x3016_0102, 0x0304_0506, count: 2),
+        ]
+        var results: [Bool] = []
+        for p in packets { results.append(s.apply(p, seconds: 1)) }
+        #expect(results == [false, false, true, true, true, true])
+        #expect(s.seenKinds[.sysEx] == nil)
+    }
 }

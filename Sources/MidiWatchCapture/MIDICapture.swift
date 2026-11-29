@@ -3,13 +3,6 @@ import Dispatch
 import MidiWatchCore
 import Synchronization
 
-public enum MIDICaptureError: Error, Equatable {
-    /// CoreMIDI could not be set up.
-    case unavailable(OSStatus)
-    case sourceNotFound(PortID)
-    case connectionFailed(PortID, OSStatus)
-}
-
 /// Captures sources into rings, one ring per connected port.
 ///
 /// There are two input ports, one per protocol, and each source is connected to the one that
@@ -20,6 +13,9 @@ public enum MIDICaptureError: Error, Equatable {
 /// with them but the `ReceiveGate`s.
 public final class MIDICapture: CaptureSource {
 
+    /// CoreMIDI's `MIDIPortConnectSource`, or what a test puts in its place.
+    typealias ConnectSource = @Sendable (MIDIPortRef, MIDIEndpointRef, UnsafeMutableRawPointer) -> OSStatus
+
     private struct State {
         var client = MIDIClientRef()
         var port1 = MIDIPortRef()
@@ -27,10 +23,14 @@ public final class MIDICapture: CaptureSource {
         var connections: [PortID: Connection] = [:]
     }
 
-    /// A port the user of this class wants captured; `link` is nil while its source is away.
+    /// A port the user of this class wants captured. `link` is nil while its source is away, and
+    /// when the source is there but the last attempt to link it failed.
     private struct Connection {
         let ring: PacketRing
         var link: Link?
+        var hasFailed = false
+
+        var status: LinkStatus { link != nil ? .linked : hasFailed ? .failed : .waiting }
     }
 
     /// A connection of a source to an input port, as CoreMIDI knows it.
@@ -43,6 +43,7 @@ public final class MIDICapture: CaptureSource {
 
     private let state = Mutex(State())
     private let onSetupChanged: @Sendable () -> Void
+    private let connectSource: ConnectSource
     /// Notifications are handled here, not in CoreMIDI's callback, so that no CoreMIDI call is
     /// made, and no lock waited for, below one of CoreMIDI's own.
     private let notificationQueue = DispatchQueue(label: "MidiWatch.MIDICapture", qos: .userInitiated)
@@ -50,8 +51,13 @@ public final class MIDICapture: CaptureSource {
 
     /// `onSetupChanged` is called on a private queue after sources came, went or changed. One call
     /// can stand for several changes.
-    public init(onSetupChanged: @escaping @Sendable () -> Void) {
+    public convenience init(onSetupChanged: @escaping @Sendable () -> Void) {
+        self.init(onSetupChanged: onSetupChanged, connectSource: { MIDIPortConnectSource($0, $1, $2) })
+    }
+
+    init(onSetupChanged: @escaping @Sendable () -> Void, connectSource: @escaping ConnectSource) {
         self.onSetupChanged = onSetupChanged
+        self.connectSource = connectSource
         MIDINotifications.startThread()
         // Without CoreMIDI the sources cannot be seen either; `connect` tries again and reports it.
         try? state.withLock { try openIfNeeded(&$0) }
@@ -70,18 +76,22 @@ public final class MIDICapture: CaptureSource {
     public func connect(_ port: PortID) throws -> PacketRing {
         try state.withLock { state in
             try openIfNeeded(&state)
-            let isNew = state.connections[port] == nil
-            var connection = state.connections[port] ?? Connection(ring: PacketRing())
-            do {
-                try update(&connection, port, state)
-            } catch {
-                // A port that was connected before stays so; the next change tries again.
-                if !isNew { state.connections[port] = connection }
-                throw error
+            if var connection = state.connections[port] {
+                update(&connection, port, state)
+                state.connections[port] = connection
+                return connection.ring
             }
+            // Before the ring is allocated, as callers may ask for an absent source again and again.
+            guard MIDISources.endpoint(port) != nil else { throw CaptureError.sourceNotFound(port) }
+            var connection = Connection(ring: PacketRing())
+            try link(&connection, port, state)
             state.connections[port] = connection
             return connection.ring
         }
+    }
+
+    public func linkStatus(_ port: PortID) -> LinkStatus? {
+        state.withLock { $0.connections[port]?.status }
     }
 
     public func disconnect(_ port: PortID) {
@@ -138,7 +148,7 @@ public final class MIDICapture: CaptureSource {
     }
 
     private func check(_ status: OSStatus) throws {
-        if status != noErr { throw MIDICaptureError.unavailable(status) }
+        if status != noErr { throw CaptureError.unavailable(status) }
     }
 
     /// A change comes as several notifications; they share one update.
@@ -150,8 +160,7 @@ public final class MIDICapture: CaptureSource {
             isUpdatePending.store(false, ordering: .releasing)
             state.withLock { state in
                 for (port, var connection) in state.connections {
-                    // A source that is away or cannot be connected gets another try with the next change.
-                    try? self.update(&connection, port, state)
+                    self.update(&connection, port, state)
                     state.connections[port] = connection
                 }
             }
@@ -161,12 +170,27 @@ public final class MIDICapture: CaptureSource {
 
     // MARK: Links
 
+    /// `link`, with what came of it left in the connection's status. A connection without a link
+    /// gets another try with the next change, or when its port is connected again.
+    private func update(_ connection: inout Connection, _ port: PortID, _ state: borrowing State) {
+        do {
+            try link(&connection, port, state)
+            connection.hasFailed = false
+        } catch .sourceNotFound {
+            connection.hasFailed = false
+        } catch {
+            connection.hasFailed = true
+        }
+    }
+
     /// Makes the link match the source as it is now: its endpoint, which changes when it comes
     /// back, and its protocol.
-    private func update(_ connection: inout Connection, _ port: PortID, _ state: borrowing State) throws {
+    private func link(
+        _ connection: inout Connection, _ port: PortID, _ state: borrowing State
+    ) throws(CaptureError) {
         guard let endpoint = MIDISources.endpoint(port) else {
             unlink(&connection)
-            throw MIDICaptureError.sourceNotFound(port)
+            throw .sourceNotFound(port)
         }
         let protocolID = MIDISources.nativeProtocol(of: endpoint)
         if let link = connection.link, link.endpoint == endpoint, link.protocolID == protocolID { return }
@@ -175,10 +199,10 @@ public final class MIDICapture: CaptureSource {
         unlink(&connection)
         let inputPort = protocolID == ._2_0 ? state.port2 : state.port1
         let gate = ReceiveGate.open(connection.ring)
-        let status = MIDIPortConnectSource(inputPort, endpoint, gate.refCon)
+        let status = connectSource(inputPort, endpoint, gate.refCon)
         guard status == noErr else {
             gate.close()
-            throw MIDICaptureError.connectionFailed(port, status)
+            throw .connectionFailed(port, status)
         }
         connection.link = Link(endpoint: endpoint, protocolID: protocolID, inputPort: inputPort, gate: gate)
     }
