@@ -41,6 +41,8 @@ final class SectionModel: Identifiable {
     @ObservationIgnored private(set) var roll: RollSource?
     /// Set while muted, by the section itself or by its panel.
     @ObservationIgnored private(set) var frozenTime: DisplayTime?
+    /// Where the roll begins; nil before the first note.
+    @ObservationIgnored private(set) var origin: Double?
     @ObservationIgnored private var lastActivity = 0.0
     @ObservationIgnored private var oldestTime: Double?
     /// The end of the roll that `scrollBack` counts from.
@@ -52,14 +54,22 @@ final class SectionModel: Identifiable {
         content = SectionContent(id, PortSnapshot(), enabled: [])
     }
 
-    func update(_ port: PortSnapshot, _ portSettings: PortSettings, channelCount: Int, frozenTime: DisplayTime?) {
+    /// `origin` says where a roll with that first note begins.
+    func update(
+        _ port: PortSnapshot, _ portSettings: PortSettings, channelCount: Int, frozenTime: DisplayTime?, origin: (Double) -> Double
+    ) {
         roll = RollSource(id, port, enabled: portSettings.enabledKinds)
         self.frozenTime = frozenTime
         lastActivity = port.lastActivity(of: id)
-        oldestTime = port.oldestTime
         settings = portSettings[id]
         isHidden = SectionRules.isHidden(id, settings, channelCount: channelCount)
         content = SectionContent(id, port, enabled: portSettings.enabledKinds)
+        self.origin = content.firstNote.map(origin)
+        // The clock of the beat that the roll begins with is not kept.
+        oldestTime = port.oldestTime.map { oldest in
+            guard let start = self.origin, let firstNote = content.firstNote, oldest <= firstNote else { return oldest }
+            return min(oldest, start)
+        }
         hasNotes = content.hasNotes
         var octaves = playedOctaves
         octaves.add(content.playedNotes)
@@ -74,7 +84,7 @@ final class SectionModel: Identifiable {
         isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
         let newEnd = frozenTime?.now ?? now
         scrollLimit = isLive ? 0 : ScrollBack.limit(
-            now: newEnd, oldest: oldestTime, origin: settings.view == .leftToRight ? content.firstNote : nil, window: settings.window
+            now: newEnd, oldest: oldestTime, origin: settings.view == .leftToRight ? origin : nil, window: settings.window
         )
         // It was another time.
         scroll(to: newEnd == end ? scrollBack : 0)
@@ -128,6 +138,8 @@ final class PanelModel: Identifiable {
     /// Of all muted sections, also those the filter hides now.
     @ObservationIgnored private var frozenSections: [SectionID: FrozenData] = [:]
     @ObservationIgnored private var needsRebuild = true
+    /// Where the rolls begin, each chosen once. Also of the sections the filter hides now.
+    @ObservationIgnored private var origins: [SectionID: (firstNote: Double, start: Double)] = [:]
 
     /// What is muted from the beginning shows nothing until it is unmuted.
     init(id: PortID, name: String, settings: PortSettings, time: DisplayTime) {
@@ -202,10 +214,18 @@ final class PanelModel: Identifiable {
             }
             let shown = frozenSections[section.id] ?? frozen
             section.update(
-                shown?.port ?? live, settings, channelCount: ids.count - 1, frozenTime: shown?.time
+                shown?.port ?? live, settings, channelCount: ids.count - 1, frozenTime: shown?.time,
+                origin: { self.origin(of: section.id, firstNote: $0, grid: (shown?.time ?? time).grid) }
             )
         }
         return true
+    }
+
+    private func origin(of section: SectionID, firstNote: Double, grid: ClockTracker?) -> Double {
+        if let known = origins[section], known.firstNote == firstNote { return known.start }
+        let start = BeatGrid.origin(firstNote: firstNote, clock: grid)
+        origins[section] = (firstNote, start)
+        return start
     }
 
     /// Lamps and tempo depend also on the time.

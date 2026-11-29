@@ -147,6 +147,26 @@ struct PanelPictures {
         }
     }
 
+    /// The first seconds of a roll that fills, whose first note was a little after a beat.
+    @Test("filling")
+    func filling() async throws {
+        let rig = rig {
+            $0[portA][.channel(channel(0))].view = .leftToRight
+            $0[portA][.channel(channel(0))].rollOpen = true
+        }
+        let first = mach_absolute_time() - hostTime(2)
+        func at(_ after: Double) -> UInt64 { first + hostTime(after) }
+        var messages: [(word: UInt32, time: UInt64)] = [(0x10FA_0000, first - hostTime(0.001))]
+        for tick in 0...96 { messages.append((0x10F8_0000, at(Double(tick) / 48))) }
+        for step in 0..<8 {
+            messages.append((noteOn(UInt32(60 + step * 5 % 12)), at(0.004 + Double(step) * 0.25)))
+            if step < 7 { messages.append((noteOff(UInt32(60 + step * 5 % 12)), at(0.15 + Double(step) * 0.25))) }
+        }
+        try await rig.deliver(messages.sorted { $0.time < $1.time })
+        rig.model.refresh()
+        try picture(rig, "filling", width: 646)
+    }
+
     /// Wider than any keyboard.
     @Test("a very wide panel")
     func wide() async throws {

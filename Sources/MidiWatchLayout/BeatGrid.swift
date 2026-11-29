@@ -23,6 +23,13 @@ public enum BeatGrid {
     public static let weak = 0.4
     /// Without a clock, windows over this many seconds step by 2 s instead of 1 s.
     static let wideWindow = 16.0
+    /// How much later than its beat's tick a note may come, in seconds.
+    static let noteLag = 0.05
+
+    /// Where a roll begins that fills: with its first note, or with the beat that note was played on.
+    public static func origin(firstNote: Double, clock: ClockTracker?) -> Double {
+        clock?.beats(in: firstNote - noteLag...firstNote).last?.time ?? firstNote
+    }
 
     /// The lines in `now - window ... now`, or from the `origin` of a roll that fills, oldest first. With a running clock these are its beats, with
     /// bar starts strong; without one they are whole seconds (every 4th strong), 2 s apart in wide windows.

@@ -36,7 +36,7 @@ extension MonitorModel {
             grid: time.grid,
             now: time.now,
             // Before the first note there is nothing to show, which begins now.
-            origin: section.content.firstNote ?? time.now,
+            origin: section.origin ?? time.now,
             scrollBack: scrollBack,
             dim: isDimmed(section, of: panel) ? Theme.dimmed : 1,
             isLive: isLive(section, of: panel)

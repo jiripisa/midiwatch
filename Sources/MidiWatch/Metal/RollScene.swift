@@ -16,7 +16,7 @@ struct RollInputs: Sendable {
     /// The clock the grid follows; nil for seconds.
     var grid: ClockTracker?
     var now = 0.0
-    /// When the section's first note began: left to right, the roll fills from there.
+    /// Where the section's roll begins, with its first note: left to right, the roll fills from there.
     var origin: Double?
     /// How many seconds before `now` the roll ends.
     var scrollBack = 0.0
@@ -154,11 +154,9 @@ extension RollScene {
     /// How much a lit white key has of its channel's colour at least: ivory is bright and pale.
     private static let whiteKeyMix = 0.45
     /// Between trails of neighbouring lanes: a share of their thickness, at most a point and at least a pixel;
-    /// that of a black key has a pixel at least on both sides. But this much of a trail's thickness stays, so
-    /// the gaps beside the thinnest ones are less than a pixel.
+    /// that of a black key has a pixel at least on both sides.
     private static let trailGap: CGFloat = 0.12
     private static let maximumTrailGap: CGFloat = 1
-    private static let minimumTrailThickness: CGFloat = 1.5
     /// Of a trail that still sounds.
     private static let trailGlowRadius: CGFloat = 3
     private static let trailGlowStrength = 0.25
@@ -222,7 +220,7 @@ extension RollScene {
             if trail.isHeld {
                 let glowRadius = min(Self.trailGlowRadius, thickness / 2)
                 // Within its lane.
-                let around = area.insetBy(dx: isRising ? 0 : -glowRadius, dy: isRising ? -glowRadius : 0).intersection(frame)
+                let around = lane.insetBy(dx: isRising ? 0 : -glowRadius, dy: isRising ? -glowRadius : 0).intersection(frame)
                 if let glow = RectInstance(
                     drawable: rect, radius: radius, color: color, glowRadius: Double(glowRadius), glowStrength: Self.trailGlowStrength, area: around
                 ), !around.isEmpty { self.glow.append(glow) }
@@ -237,7 +235,8 @@ extension RollScene {
     }
 
     /// The shape of a trail in its part of a lane, without the gap beside it, with its edges on whole pixels so that all
-    /// gaps look the same; and all of that part. `minimumGap` is in pixels, on both sides together.
+    /// gaps look the same; and all of that part. `minimumGap` is in pixels, on both sides together. Where there is no
+    /// pixel for the trail between them, the gaps are thinner than a pixel.
     private func crisp(_ lane: CGRect, _ orientation: RollOrientation, minimumGap: CGFloat) -> (rect: CGRect, area: CGRect) {
         let isRising = orientation == .rising
         let from = isRising ? lane.minX : lane.minY, thickness = isRising ? lane.width : lane.height
@@ -246,15 +245,19 @@ extension RollScene {
                 ? CGRect(x: from, y: lane.minY, width: to - from, height: lane.height)
                 : CGRect(x: lane.minX, y: from, width: lane.width, height: to - from)
         }
-        let low = snap(from), high = snap(from + thickness)
-        guard high - low - minimumGap / scale >= Self.minimumTrailThickness - 1e-6 else {
-            let spare = min(minimumGap / scale, thickness - Self.minimumTrailThickness)
-            let margin = max(spare, thickness * Self.trailGap) / 2
+        var low = snap(from), count = ((snap(from + thickness) - low) * scale).rounded()
+        if count <= minimumGap, (thickness * scale).rounded() > minimumGap {
+            // Rounded the other way, it has a pixel for the trail.
+            count = minimumGap + 1
+            low = snap(from + (thickness - count / scale) / 2)
+        }
+        guard count > minimumGap else {
+            let margin = min(minimumGap / 4 / scale, thickness * minimumGap / 8)
             return (rect(from + margin, from + thickness - margin), lane)
         }
-        let pixels = max(minimumGap, (min(Self.maximumTrailGap, thickness * Self.trailGap) * scale).rounded(.down))
-        let before = (pixels / 2).rounded(.down)
-        return (rect(low + before / scale, high - (pixels - before) / scale), rect(low, high))
+        let wanted = (min(Self.maximumTrailGap, thickness * Self.trailGap) * scale).rounded(.down)
+        let gap = max(minimumGap, min(wanted, count - 1)), before = (gap / 2).rounded(.down)
+        return (rect(low + before / scale, low + (count - gap + before) / scale), rect(low, low + count / scale))
     }
 
     /// The shader dims all shapes, but not the background.

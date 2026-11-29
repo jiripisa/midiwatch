@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 import MidiWatchCore
 @testable import MidiWatchLayout
@@ -68,5 +69,33 @@ struct BeatGridTests {
         let clock = runningClock(until: 8)
         #expect(BeatGrid.lines(clock: clock, window: 4, now: 8, origin: 6.9).map(\.time) == clock.beats(in: 6.9...8).map(\.time))
         #expect(BeatGrid.lines(clock: clock, window: 4, now: 8, origin: 1) == BeatGrid.lines(clock: clock, window: 4, now: 8))
+    }
+
+    @Test("a roll begins with the beat that is at most 50 ms before its first note, else with the note")
+    func originOnBeat() {
+        // Beats every 0.5 s.
+        let clock = runningClock(until: 8)
+        #expect(BeatGrid.origin(firstNote: 4.5, clock: clock) == 4.5)
+        for late in [0.001, 0.02, 0.0499] { #expect(abs(BeatGrid.origin(firstNote: 4.5 + late, clock: clock) - 4.5) < 1e-9) }
+        for note in [4.551, 4.7, 4.499, 100] { #expect(BeatGrid.origin(firstNote: note, clock: clock) == note) }
+        #expect(BeatGrid.origin(firstNote: 4.51, clock: nil) == 4.51 && BeatGrid.origin(firstNote: 4.51, clock: ClockTracker()) == 4.51)
+        // The latest: a Start just after a beat begins another one.
+        var restarted = runningClock(until: 4)
+        restarted.start(at: 4.02)
+        restarted.tick(at: 4.03)
+        #expect(abs(BeatGrid.origin(firstNote: 4.04, clock: restarted) - 4.03) < 1e-9)
+    }
+
+    @Test("the line of the beat a roll begins with is at its start, also by its number")
+    func firstBeat() {
+        let clock = runningClock(until: 5), origin = BeatGrid.origin(firstNote: 4.01, clock: clock)
+        let lines = BeatGrid.lines(clock: clock, window: 8, now: 5, origin: origin)
+        #expect(lines.first?.beat == 1)
+        let keyboard = KeyboardLayout(range: 48...71, keyWidth: 10, orientation: .leftToRight)
+        let layout = RollLayout(keyboard: keyboard, size: CGSize(width: 400, height: 260), window: 8, origin: origin)
+        #expect(layout.offset(of: lines[0].time, now: 5) == 0)
+        let all = BeatGrid.lines(clock: clock, window: 8, now: 5)
+        let labels = RollLabels.beats(all, layout, now: 5, in: CGRect(x: 0, y: 0, width: 400, height: 260))
+        #expect(labels.first?.text == "1" && labels.first?.position.x == RollLabels.beatGap)
     }
 }

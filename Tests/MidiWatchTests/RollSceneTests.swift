@@ -164,15 +164,15 @@ struct RollSceneTests {
                 func ends(_ rect: CGRect) -> (Double, Double) { isRising ? (rect.minX, rect.maxX) : (rect.minY, rect.maxY) }
                 let lane = ends(keyboard.rect(for: note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY))
                 let rim = ends(scene.trails[2].rect), shape = ends(scene.trails[3].rect)
-                let pixels = ((rim.1 - rim.0) * scale).rounded()
                 #expect(scene.trails[2].color == scene.background)
-                #expect(rim.0 > lane.0 - 0.51 / scale && rim.1 < lane.1 + 0.51 / scale)
-                #expect(shape.1 - shape.0 >= 1.49, "the fill of \(lane)")
-                // As wide as the pixels allow.
-                guard pixels - 2 >= 1.5 * scale else {
+                #expect(rim.0 > lane.0 - 0.76 / scale && rim.1 < lane.1 + 0.76 / scale)
+                // Two pixels cannot have a line, a fill and a line; only left to right, 128 keys, at one pixel per point.
+                guard ((lane.1 - lane.0) * scale).rounded() >= 3 else {
+                    #expect(scale == 1 && !isRising && keyboard.noteRange == 0...127)
                     #expect(abs((shape.0 - rim.0) - (rim.1 - shape.1)) < 0.01 && shape.0 - rim.0 > 0)
                     continue
                 }
+                #expect(shape.1 - shape.0 >= 1 / scale - 0.001, "the fill of \(lane)")
                 #expect(shape.0 - rim.0 >= 1 / scale - 0.001 && rim.1 - shape.1 >= 1 / scale - 0.001, "\(rim) \(shape)")
                 for edge in [shape.0, shape.1, rim.0, rim.1] { #expect(abs(edge * scale - (edge * scale).rounded()) < 0.01) }
             }

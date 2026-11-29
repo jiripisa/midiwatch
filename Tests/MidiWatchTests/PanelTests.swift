@@ -550,4 +550,65 @@ struct PanelTests {
         rig.model.settings[portA][one].window = 2
         #expect(try abs(section(rig).scrollLimit - 3) < 0.5)
     }
+
+    /// 2 s of clock at 120 BPM, until 1.98 s ago, with a Start before it; then the first note 20 ms after a beat.
+    private func playOnBeat(_ rig: Rig, clockPort: PortID = portA) async throws -> (beat: Double, note: Double) {
+        let now = mach_absolute_time(), beat = now - hostTime(2)
+        var messages: [(word: UInt32, time: UInt64)] = [(0x10FA_0000, now - hostTime(4.01))]
+        messages += (0...192).map { (0x10F8_0000, now - hostTime(4 - Double($0) / 48)) }
+        try await rig.deliver(messages.filter { $0.time <= now }, to: clockPort)
+        // After it in this test, though not in time, so that the port has both at once.
+        _ = rig.capture.ring(portA)?.push(RawPacket(timestamp: beat + hostTime(0.02), wordCount: 1, words: (noteOn(60), 0, 0, 0)))
+        _ = rig.capture.ring(portA)?.push(RawPacket(timestamp: beat + hostTime(0.5), wordCount: 1, words: (noteOff(60), 0, 0, 0)))
+        try await rig.deliver([(cc(1, 1), now + 1)], to: portA)
+        rig.model.refresh()
+        return (seconds(beat), seconds(beat + hostTime(0.02)))
+    }
+
+    @Test("A roll begins with the beat just before its first note, also of another port's clock, and it stays so", arguments: [portA, portB])
+    func originOnBeat(clockPort: PortID) async throws {
+        let rig = Rig.running(leftToRight)
+        let (beat, note) = try await playOnBeat(rig, clockPort: clockPort)
+        let before = try origin(rig, one)
+        #expect(abs(before - beat) < 1e-5 && before < note - 0.015)
+        #expect(try origin(rig, all) == before)
+        // Nothing that comes later changes it: no clock at all, other sections, a filter.
+        rig.model.settings.mainClock = PortID(rawValue: 99)
+        try await rig.send(noteOn(62), noteOff(62))
+        #expect(try origin(rig, one) == before)
+        rig.model.settings[portA].enabledKinds = [.controllers, .clock]
+        rig.model.settings[portA].enabledKinds = [.pitchBend]
+        rig.model.settings[portA].enabledKinds = Set(MessageKind.allCases)
+        #expect(try origin(rig, one) == before, "also in a section made anew")
+        rig.model.settings[portA][one].isMuted = true
+        #expect(try origin(rig, one) == before)
+        rig.model.settings[portA][one].isMuted = false
+        rig.model.stop()
+        #expect(try origin(rig, one) == before)
+    }
+
+    @Test("The kept messages begin with the first note: the beat before it is still the start to scroll back to")
+    func originScrollBackOnBeat() async throws {
+        let rig = Rig.running(leftToRight)
+        let now = mach_absolute_time(), beat = now - hostTime(30)
+        // On the other port, whose clock is not stored.
+        try await rig.deliver((0...(48 * 30)).map { (0x10F8_0000, beat + hostTime(Double($0) / 48)) }.filter { $0.1 <= now }, to: portB)
+        try await rig.deliver([(noteOn(60), beat + hostTime(0.02)), (noteOff(60), beat + hostTime(1))])
+        rig.model.refresh()
+        rig.model.stop()
+        let section = try section(rig)
+        section.scroll(to: 1000)
+        let inputs = rig.model.rollInputs(section, of: try #require(rig.panel()))
+        #expect(abs(inputs.shownNow - 8 - seconds(beat)) < 1e-4)
+    }
+
+    @Test("Without a beat nearby a roll begins with the note")
+    func originOffBeat() async throws {
+        let rig = Rig.running(leftToRight)
+        let now = mach_absolute_time()
+        try await rig.deliver((0...96).map { (0x10F8_0000, now - hostTime(2 - Double($0) / 48)) }, to: portB)
+        try await rig.deliver([(noteOn(60), now - hostTime(0.7))])
+        rig.model.refresh()
+        #expect(try abs(origin(rig, one) - seconds(now - hostTime(0.7))) < 1e-6)
+    }
 }

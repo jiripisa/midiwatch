@@ -405,9 +405,16 @@ struct RollRendererTests {
                 for note in 60...72 as ClosedRange<UInt8> where KeyboardLayout.isBlack(note) {
                     let lane = frames.keyboard.rect(for: note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY)
                     let thickness = isRising ? lane.width : lane.height, middle = Int((isRising ? lane.midX : lane.midY) * scale)
-                    // Where there is no room for whole pixels, see the picture.
-                    guard (thickness * scale).rounded(.down) - 2 >= 1.5 * scale else { continue }
+                    // Two pixels cannot have a line, a fill and a line.
+                    guard (thickness * scale).rounded() >= 3 else {
+                        #expect(scale == 1 && !isRising && range == .fixed(KeyboardLayout.full128))
+                        continue
+                    }
                     let along = Int((isRising ? roll.midY : roll.midX) * scale)
+                    let isFilled = (middle - 1...middle + 1).contains { across in
+                        (isRising ? image[across, along] : image[along, across]).isClose(to: Pixel(Theme.channels[0]))
+                    }
+                    #expect(isFilled, "\(note) at \(thickness)")
                     for side in [-1, 1] {
                         let line = (0...Int(thickness * scale / 2) + 2).contains { step in
                             let pixel = isRising ? image[middle + side * step, along] : image[along, middle + side * step]
