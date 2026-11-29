@@ -29,8 +29,9 @@ public struct ParameterAssembler: Sendable {
 
     public init() {}
 
-    /// Feed every message of the port in order. Returns the composed `.parameter` message when a data
-    /// entry or increment/decrement changed the value of the selected parameter; nil otherwise.
+    /// Feed every message of the port in order. Returns the composed `.parameter` message for every
+    /// data message (CC 6, 38, 96, 97) that applies to a selected parameter, also when the value is
+    /// unchanged (a device resending the same value is still logged); nil for everything else.
     public mutating func feed(_ m: MIDIMessage) -> MIDIMessage? {
         guard case .controller(let key, let number, let v) = m, v.bits == 7 else { return nil }
         let data = UInt8(truncatingIfNeeded: v.raw & 0x7F)
@@ -65,8 +66,7 @@ public struct ParameterAssembler: Sendable {
     private mutating func applyData(_ number: UInt8, _ data: UInt8, _ key: ChannelKey,
                                     _ parameter: ParameterID) -> MIDIMessage? {
         let slot = Slot(key: key, parameter: parameter)
-        let old = values[slot]
-        let current = Int(old ?? 0)
+        let current = Int(values[slot] ?? 0)
         let new: Int
         switch number {
         case 6: new = Int(data) << 7 // an MSB resets the LSB to 0
@@ -75,7 +75,6 @@ public struct ParameterAssembler: Sendable {
         default: new = current - 1
         }
         let clamped = UInt16(min(max(new, 0), 16383))
-        guard clamped != old else { return nil }
         values[slot] = clamped
         return .parameter(key, parameter, ControlValue(raw: UInt32(clamped), bits: 14))
     }

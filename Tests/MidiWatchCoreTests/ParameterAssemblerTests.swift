@@ -64,10 +64,10 @@ struct ParameterAssemblerTests {
         _ = feed(&a, [cc(101, 0), cc(100, 2)])
         #expect(a.feed(cc(96, 0)) == param(.rpn(2), 1))
         #expect(a.feed(cc(97, 0)) == param(.rpn(2), 0))
-        #expect(a.feed(cc(97, 0)) == nil)
+        #expect(a.feed(cc(97, 0)) == param(.rpn(2), 0))
         _ = a.feed(cc(6, 127))
         _ = a.feed(cc(38, 127))
-        #expect(a.feed(cc(96, 0)) == nil)
+        #expect(a.feed(cc(96, 0)) == param(.rpn(2), 16383))
     }
 
     @Test("RPN uses 101 and 100")
@@ -127,12 +127,12 @@ struct ParameterAssemblerTests {
         #expect(a.feed(cc(6, 1, g1)) == param(.nrpn(3), 128, g1))
     }
 
-    @Test("an unchanged value yields nil")
+    @Test("an unchanged value is reported again")
     func unchanged() {
         var a = ParameterAssembler()
         _ = feed(&a, [cc(99, 0), cc(98, 1)])
-        #expect(a.feed(cc(6, 3)) != nil)
-        #expect(a.feed(cc(6, 3)) == nil)
+        #expect(a.feed(cc(6, 3)) == param(.nrpn(1), 384))
+        #expect(a.feed(cc(6, 3)) == param(.nrpn(1), 384))
     }
 
     @Test("other messages and non-7-bit controllers are ignored")
