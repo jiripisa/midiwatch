@@ -49,6 +49,17 @@ struct FollowActivityTests {
         #expect(follow.target(among: panels(101.9, 0), now: 102) == a)
     }
 
+    @Test("When the canvas disappears, the user no longer scrolls, and 2 s later it goes on")
+    func disappeared() {
+        var follow = FollowActivity()
+        follow.userScrolling(true, now: 10)
+        follow.canvasDisappeared(now: 11)
+        #expect(follow.target(among: panels(12.9, 0), now: 12.9) == nil)
+        #expect(follow.target(among: panels(13, 0), now: 13) == a)
+        follow.canvasDisappeared(now: 14)
+        #expect(follow.target(among: panels(14.1, 0), now: 14.1) == a)
+    }
+
     @Test("The end of a scroll that never began holds nothing back")
     func notScrolled() {
         var follow = FollowActivity()

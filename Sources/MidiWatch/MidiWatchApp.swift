@@ -7,12 +7,15 @@ struct MidiWatchApp: App {
     @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
-        // A single window: it is all there is of the app, so closing it quits (see `AppDelegate`).
+        // It is all there is of the app, so closing it quits, also while the settings are open.
         Window("MidiWatch", id: "main") {
             MainView()
                 .environment(delegate.model)
                 .preferredColorScheme(.dark)
-                .background(SpaceKey(action: delegate.model.toggleMonitoring))
+                .background(WindowCloseObserver {
+                    // When the window has closed.
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                })
         }
         .defaultSize(width: 1280, height: 800)
         .windowResizability(.contentMinSize)
@@ -40,8 +43,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     // notifications arrive.
     let model = MonitorModel.live()
     let updates = UpdateService()
-
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         model.saveSettings()

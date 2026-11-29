@@ -6,7 +6,6 @@ struct SidebarView: View {
 
     @Environment(MonitorModel.self) private var model
     @State private var collapsed: Set<String> = []
-    @State private var renaming: PortID?
 
     var body: some View {
         List {
@@ -14,7 +13,7 @@ struct SidebarView: View {
                 ForEach(model.portGroups) { group in
                     DisclosureGroup(isExpanded: isExpanded(group)) {
                         ForEach(group.ports) { port in
-                            PortRowView(port: port, renaming: $renaming)
+                            PortRowView(port: port)
                         }
                     } label: {
                         MixedCheckbox(
@@ -42,7 +41,12 @@ struct SidebarView: View {
         Binding {
             !collapsed.contains(group.id)
         } set: {
-            if $0 { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
+            if $0 {
+                collapsed.remove(group.id)
+            } else {
+                model.commitRename(in: group)
+                collapsed.insert(group.id)
+            }
         }
     }
 }
@@ -51,26 +55,21 @@ private struct PortRowView: View {
 
     @Environment(MonitorModel.self) private var model
     let port: PortRow
-    /// The port whose name is edited.
-    @Binding var renaming: PortID?
 
     var body: some View {
         HStack(spacing: 6) {
             Toggle("Monitor \(port.name)", isOn: isSelected)
                 .toggleStyle(.checkbox)
                 .labelsHidden()
-            if renaming == port.id {
-                NameField(name: port.name) { name in
-                    renaming = nil
-                    if let name { model.rename(port.id, to: name) }
-                }
+            if model.renaming?.port == port.id {
+                NameField(port: port.id)
             } else {
                 Text(port.name)
                     .lineLimit(1)
                     .foregroundStyle(port.isOnline ? .primary : .secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
-                    .onTapGesture(count: 2) { renaming = port.id }
+                    .onTapGesture(count: 2) { model.beginRename(port.id) }
                     .help(help)
             }
             PortStatusView(port: port.id)
@@ -79,7 +78,7 @@ private struct PortRowView: View {
         }
         .opacity(port.isOnline ? 1 : 0.5)
         .contextMenu {
-            Button("Rename…") { renaming = port.id }
+            Button("Rename…") { model.beginRename(port.id) }
             Button("Use Original Name") { model.rename(port.id, to: "") }
                 .disabled(port.name == port.portName)
         }
@@ -143,34 +142,32 @@ private struct PortStatusView: View {
     }
 }
 
-/// Edits a name: Return and leaving the field take it, Escape does not (nil).
+/// Edits the name of a port: Return and leaving the field take it, as does its going away; Escape does not.
 private struct NameField: View {
 
-    let onEnd: (String?) -> Void
-    @State private var text: String
-    @State private var hasEnded = false
+    @Environment(MonitorModel.self) private var model
+    let port: PortID
     @FocusState private var isFocused: Bool
 
-    init(name: String, onEnd: @escaping (String?) -> Void) {
-        self.onEnd = onEnd
-        _text = State(initialValue: name)
-    }
-
     var body: some View {
-        TextField("Name", text: $text)
+        TextField("Name", text: text)
             .labelsHidden()
             .focused($isFocused)
             .onAppear { isFocused = true }
-            .onSubmit { end(text) }
-            .onExitCommand { end(nil) }
+            .onDisappear { model.commitRename(port) }
+            .onSubmit { model.commitRename(port) }
+            .onExitCommand { model.cancelRename() }
             .onChange(of: isFocused) { wasFocused, isFocused in
-                if wasFocused, !isFocused { end(text) }
+                if wasFocused, !isFocused { model.commitRename(port) }
             }
     }
 
-    private func end(_ name: String?) {
-        guard !hasEnded else { return }
-        hasEnded = true
-        onEnd(name)
+    private var text: Binding<String> {
+        Binding {
+            model.renaming?.text ?? ""
+        } set: {
+            // The field may still report its text when the rename is over.
+            if model.renaming?.port == port { model.renaming?.text = $0 }
+        }
     }
 }

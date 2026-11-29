@@ -70,6 +70,10 @@ struct WindowPictures {
         running.model.settings.sidebarVisible = true
         running.model.settings.followActivity = true
         try picture(running, "smallest", size: CGSize(width: 900, height: 600))
+        running.model.settings.mainClock = ports[0]
+        running.model.rename(ports[0], to: "Hapax on the left of the desk, USB")
+        try picture(running, "long-name", size: CGSize(width: 900, height: 600))
+        running.model.rename(ports[0], to: "")
         running.model.settings[ports[4]].isHidden = true
         running.model.settings[ports[1]].isHidden = true
         try await running.send(cc(1, 1), to: ports[4])

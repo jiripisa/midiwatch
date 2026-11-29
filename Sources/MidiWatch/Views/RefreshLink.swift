@@ -19,12 +19,40 @@ struct RefreshLink: NSViewRepresentable {
     static func dismantleNSView(_ view: RefreshLinkView, coordinator: ()) { view.stop() }
 }
 
-final class RefreshLinkView: NSView {
+/// When frames are needed.
+struct RefreshPacing {
 
-    var refresh: @MainActor () -> Bool
+    var isVisible = false {
+        didSet { wake() }
+    }
     var isRunning = false {
         didSet { wake() }
     }
+    private var mayChange = true
+
+    var isPaused: Bool { !isVisible || !(isRunning || mayChange) }
+
+    /// Something may have changed.
+    mutating func wake() {
+        mayChange = true
+    }
+
+    mutating func refreshed(changed: Bool) {
+        mayChange = changed
+    }
+}
+
+final class RefreshLinkView: NSView {
+
+    var refresh: @MainActor () -> Bool
+    var isRunning: Bool {
+        get { pacing.isRunning }
+        set {
+            pacing.isRunning = newValue
+            updateLink()
+        }
+    }
+    private var pacing = RefreshPacing()
     private var link: CADisplayLink?
 
     init(_ refresh: @escaping @MainActor () -> Bool) {
@@ -53,7 +81,7 @@ final class RefreshLinkView: NSView {
         for name in Self.windowNotifications {
             if let window { NotificationCenter.default.removeObserver(self, name: name, object: window) }
             if let newWindow {
-                NotificationCenter.default.addObserver(self, selector: #selector(wake), name: name, object: newWindow)
+                NotificationCenter.default.addObserver(self, selector: #selector(visibilityChanged), name: name, object: newWindow)
             }
         }
     }
@@ -66,12 +94,16 @@ final class RefreshLinkView: NSView {
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
         link.add(to: .main, forMode: .common)
         self.link = link
-        wake()
+        visibilityChanged()
     }
 
-    /// Something may have changed, also while the window could not be seen.
-    @objc private func wake() {
-        link?.isPaused = !isOnScreen
+    @objc private func visibilityChanged() {
+        pacing.isVisible = isOnScreen
+        updateLink()
+    }
+
+    private func updateLink() {
+        link?.isPaused = pacing.isPaused
     }
 
     private var isOnScreen: Bool {
@@ -80,7 +112,8 @@ final class RefreshLinkView: NSView {
     }
 
     fileprivate func frame() {
-        if !refresh(), !isRunning { link?.isPaused = true }
+        pacing.refreshed(changed: refresh())
+        updateLink()
     }
 }
 

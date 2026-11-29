@@ -43,6 +43,11 @@ public struct FollowActivity: Sendable {
         isUserScrolling = isScrolling
     }
 
+    /// The canvas is gone, and with it the end of a scroll that the user may be in.
+    public mutating func canvasDisappeared(now: Double) {
+        userScrolling(false, now: now)
+    }
+
     /// The canvas moved, without it being known why. Some scrolling, as with a mouse wheel, has no
     /// beginning and end.
     public mutating func moved(now: Double) {

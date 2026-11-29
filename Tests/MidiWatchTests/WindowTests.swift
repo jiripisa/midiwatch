@@ -30,16 +30,20 @@ struct WindowTests {
         #expect(!rig.model.canStart && !rig.model.canStop)
     }
 
-    @Test("The space bar starts and stops; without a selection it does nothing")
+    @Test("The menu item is what the buttons do: it starts, then stops, and is off when both are")
     func toggle() {
         let rig = Rig(select: [])
+        #expect(!rig.model.canToggle)
         rig.model.toggleMonitoring()
         #expect(!rig.model.isRunning)
         rig.model.setSelected([portA], true)
+        #expect(rig.model.canToggle)
         rig.model.toggleMonitoring()
         #expect(rig.model.isRunning)
+        rig.model.setSelected([portA], false)
+        #expect(rig.model.canToggle)
         rig.model.toggleMonitoring()
-        #expect(!rig.model.isRunning)
+        #expect(!rig.model.isRunning && !rig.model.canToggle)
     }
 
     @Test("Reset is on when anything is shown, also after Stop and with hidden panels only")
@@ -76,17 +80,59 @@ struct WindowTests {
         #expect(rig.model.portStatus == [portA: PortStatus(linkFailed: true, lost: 0)])
     }
 
-    @Test("The space bar is left to texts and to controls reached with the keyboard")
-    func spaceKey() {
-        for responder in [NSTextView(), NSText(), NSTextField(), NSButton(), NSSlider()] as [NSResponder] {
-            #expect(!SpaceKey.isFree(for: responder))
+    // MARK: The window
+
+    @Test("Closing the main window is noticed, taking it off the screen or closing another one is not")
+    func close() {
+        func makeWindow() -> NSWindow {
+            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .closable], backing: .buffered, defer: true)
+            window.isReleasedWhenClosed = false
+            return window
         }
-        for responder in [nil, NSView(), NSWindow(), NSTableView(), NSOutlineView()] as [NSResponder?] {
-            #expect(SpaceKey.isFree(for: responder))
-        }
+        var closes = 0
+        let window = makeWindow(), other = makeWindow(), view = WindowCloseView { closes += 1 }
+        window.contentView?.addSubview(view)
+        other.close()
+        window.orderOut(nil)
+        #expect(closes == 0)
+        window.close()
+        #expect(closes == 1)
+        view.removeFromSuperview()
+        window.close()
+        #expect(closes == 1)
     }
 
     // MARK: The display link
+
+    @Test("Frames come only while the window is visible, and while monitoring runs or until a refresh changed nothing")
+    func pacing() {
+        var pacing = RefreshPacing()
+        #expect(pacing.isPaused, "not visible yet")
+        pacing.isVisible = true
+        pacing.wake()
+        #expect(!pacing.isPaused)
+        pacing.refreshed(changed: true)
+        #expect(!pacing.isPaused)
+        pacing.refreshed(changed: false)
+        #expect(pacing.isPaused)
+        pacing.isRunning = true
+        pacing.refreshed(changed: false)
+        #expect(!pacing.isPaused, "running")
+        pacing.isVisible = false
+        #expect(pacing.isPaused, "running, not visible")
+        pacing.isVisible = true
+        #expect(!pacing.isPaused)
+        pacing.isRunning = false
+        #expect(!pacing.isPaused, "one more after the stop")
+        pacing.refreshed(changed: false)
+        #expect(pacing.isPaused)
+        pacing.isVisible = false
+        pacing.isVisible = true
+        #expect(!pacing.isPaused, "one more when it becomes visible")
+        pacing.refreshed(changed: false)
+        pacing.wake()
+        #expect(!pacing.isPaused)
+    }
 
     @Test("A refresh says whether anything changed")
     func refreshChanges() async throws {
@@ -149,6 +195,53 @@ struct WindowTests {
         #expect(rig.model.settings[portA].displayName == nil && rig.panel()?.name == "A")
     }
 
+    @Test("A rename that is in progress is taken when the app quits")
+    func renameAtQuit() {
+        let rig = Rig()
+        rig.model.beginRename(portA)
+        #expect(rig.model.renaming == Renaming(port: portA, text: "A"))
+        rig.model.renaming?.text = "TEO-5"
+        #expect(rig.model.settings[portA].displayName == nil)
+        rig.model.saveSettings()
+        #expect(rig.store.load()[portA].displayName == "TEO-5" && rig.model.renaming == nil)
+    }
+
+    @Test("It is taken when its device is collapsed, when its row goes, and when another one begins; not when another row goes")
+    func renameCommits() throws {
+        let rig = Rig(sources: [source(portA, "A"), source(portB, "B"), source(portC, "C", device: "Other")], select: [])
+        rig.model.beginRename(portA)
+        rig.model.renaming?.text = "One"
+        rig.model.commitRename(in: try group(rig, "Other"))
+        rig.model.commitRename(portB)
+        #expect(rig.model.renaming?.text == "One")
+        rig.model.commitRename(in: try group(rig))
+        #expect(rig.model.settings[portA].displayName == "One" && rig.model.renaming == nil)
+
+        rig.model.beginRename(portA)
+        #expect(rig.model.renaming?.text == "One")
+        rig.model.renaming?.text = "Two"
+        rig.model.commitRename(portA)
+        #expect(rig.model.settings[portA].displayName == "Two" && rig.model.renaming == nil)
+
+        rig.model.beginRename(portA)
+        rig.model.renaming?.text = "Three"
+        rig.model.beginRename(portB)
+        #expect(rig.model.settings[portA].displayName == "Three" && rig.model.renaming == Renaming(port: portB, text: "B"))
+        rig.model.beginRename(portB)
+        #expect(rig.model.renaming == Renaming(port: portB, text: "B"))
+    }
+
+    @Test("A cancelled rename changes nothing, also when its row goes then")
+    func renameCancelled() {
+        let rig = Rig()
+        rig.model.beginRename(portA)
+        rig.model.renaming?.text = "TEO-5"
+        rig.model.cancelRename()
+        rig.model.commitRename(portA)
+        rig.model.saveSettings()
+        #expect(rig.model.settings[portA].displayName == nil && rig.model.renaming == nil)
+    }
+
     // MARK: The canvas
 
     @Test("Shown panels and strips both keep the order they were first seen")
@@ -160,9 +253,11 @@ struct WindowTests {
         rig.model.settings[portA].isHidden = true
         #expect(rig.model.shownPanels.map(\.id) == [portC, portB] && rig.model.hiddenPanels.map(\.id) == [portA])
         rig.model.settings[portC].isHidden = true
+        try await Task.sleep(for: .milliseconds(200))
         try await rig.send(cc(1, 2), to: portA)
         #expect(rig.model.shownPanels.map(\.id) == [portB] && rig.model.hiddenPanels.map(\.id) == [portC, portA])
-        #expect(rig.model.hiddenPanels.map(\.isActive) == [rig.panel(portC)?.isActive, true])
+        #expect(rig.model.hiddenPanels.map(\.isActive) == [false, true])
+        #expect(rig.model.hiddenPanels.map(\.lampValue) == ["Quiet", "Receiving"])
         rig.model.settings[portA].isHidden = false
         #expect(rig.model.shownPanels.map(\.id) == [portA, portB])
     }
@@ -183,6 +278,20 @@ struct WindowTests {
         #expect(rig.model.emptyCanvas == .allHidden)
         rig.model.reset()
         #expect(rig.model.emptyCanvas == .stopped)
+        rig.model.start()
+        rig.model.setSelected([portA], false)
+        #expect(rig.model.isRunning && rig.model.emptyCanvas == .nothingSelected)
+        rig.model.setSelected([portA], true)
+        #expect(rig.model.emptyCanvas == .waiting)
+    }
+
+    @Test("What the strip of a port that went away says")
+    func offlineLamp() async throws {
+        let rig = Rig.running()
+        try await rig.send(cc(1, 1))
+        rig.sources = [source(portB, "B")]
+        rig.model.sourcesChanged()
+        #expect(rig.panel()?.lampValue == "Offline")
     }
 
     // MARK: Follow activity
@@ -240,6 +349,16 @@ struct WindowTests {
         #expect(rig.model.scrollRequest?.port == portA)
     }
 
+    @Test("It goes on when the canvas disappears while the user scrolls")
+    func followCanvasGone() async throws {
+        let rig = Rig.running { $0.followActivity = true }
+        rig.model.userScrolling(true)
+        rig.model.canvasDisappeared()
+        try await Task.sleep(for: .milliseconds(2050))
+        try await rig.send(cc(1, 1))
+        #expect(rig.model.scrollRequest?.port == portA)
+    }
+
     // MARK: Settings
 
     @Test("The display is kept awake only while monitoring, and only if that is set")
@@ -279,6 +398,14 @@ struct WindowTests {
         rig.model.start()
         #expect(rig.holdsBegun.contains(.idleDisplaySleepDisabled))
         withExtendedLifetime(first) {}
+    }
+
+    @Test("A long name is cut in the toolbar", arguments: [
+        ("Hapax", "Hapax"), ("Automatic", "Automatic"), ("14 characters.", "14 characters."),
+        ("15 characters..", "15 characters…"), ("Hapax on the left", "Hapax on the…"),
+    ])
+    func clockTitle(name: String, title: String) {
+        #expect(MainClockMenu.shortened(name) == title)
     }
 
     @Test("The main clock menu has the ports with a clock, and the chosen one also without")

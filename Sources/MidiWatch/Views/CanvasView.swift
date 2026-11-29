@@ -33,7 +33,7 @@ private struct EmptyCanvasView: View {
             Label(reason == .allHidden ? "All panels are hidden" : "Nothing received yet", systemImage: "pianokeys")
         } description: {
             switch reason {
-            case .nothingSelected: Text("Select ports to monitor in the Ports list, then press Start.")
+            case .nothingSelected: Text("Select ports to monitor in the Ports list\(model.isRunning ? "." : ", then press Start.")")
             case .stopped: Text("Press Start to monitor the selected ports.")
             case .waiting: Text("A port's panel appears with its first message.")
             case .allHidden: Text("Click a strip below to show its panel.")
@@ -63,6 +63,7 @@ private struct PanelGrid: View {
             .onScrollPhaseChange { _, phase in
                 model.userScrolling(phase != .idle && phase != .animating)
             }
+            .onDisappear(perform: model.canvasDisappeared)
             .onScrollGeometryChange(for: CGFloat.self, of: \.contentOffset.y) { _, _ in
                 model.canvasMoved()
             }
@@ -168,5 +169,6 @@ private struct HiddenStrip: View {
         .buttonStyle(.plain)
         .help("Show the panel of \(panel.name)")
         .accessibilityLabel("Show \(panel.name)")
+        .accessibilityValue(panel.lampValue)
     }
 }

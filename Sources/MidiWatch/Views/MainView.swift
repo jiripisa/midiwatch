@@ -8,11 +8,13 @@ struct MainView: View {
     var body: some View {
         NavigationSplitView(columnVisibility: columns) {
             SidebarView()
-                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 400)
+                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 340)
         } detail: {
             CanvasView()
                 .navigationTitle("MidiWatch")
                 .toolbar { MonitorToolbar(model: model) }
+                // The controls need its place in a small window.
+                .toolbar(removing: .title)
         }
         .frame(minWidth: 900, minHeight: 600)
         .background(RefreshLink(isRunning: model.isRunning, refresh: model.refresh))

@@ -8,9 +8,15 @@ struct ScrollRequest: Equatable {
     fileprivate let number: Int
 }
 
+/// A port whose name is being edited.
+struct Renaming: Equatable {
+    let port: PortID
+    var text: String
+}
+
 /// Why no panel is shown on the canvas.
 enum EmptyCanvas {
-    /// Stopped, and there is nothing to start.
+    /// There is nothing to monitor.
     case nothingSelected
     case stopped
     /// Nothing has been received yet.
@@ -36,6 +42,8 @@ final class MonitorModel {
     private(set) var portStatus: [PortID: PortStatus] = [:]
     /// Set when the canvas is to scroll to a panel.
     private(set) var scrollRequest: ScrollRequest?
+    /// Kept here rather than in the view, so that it is not lost with that.
+    var renaming: Renaming?
     /// The port whose clock makes the grid of the rolls; nil when the grid is in seconds.
     private(set) var gridPort: PortID?
     /// The selected ports that have sent a clock, in the order they were first seen.
@@ -78,6 +86,7 @@ final class MonitorModel {
 
     var canStart: Bool { !isRunning && !settings.selectedPorts.isEmpty }
     var canStop: Bool { isRunning }
+    var canToggle: Bool { canStart || canStop }
     /// Whether anything is shown.
     var canReset: Bool { !panels.isEmpty || portStatus.values.contains { $0.lost > 0 } }
 
@@ -90,8 +99,8 @@ final class MonitorModel {
     var emptyCanvas: EmptyCanvas? {
         guard shownPanels.isEmpty else { return nil }
         if !panels.isEmpty { return .allHidden }
-        if isRunning { return .waiting }
-        return canStart ? .stopped : .nothingSelected
+        if settings.selectedPorts.isEmpty { return .nothingSelected }
+        return isRunning ? .waiting : .stopped
     }
 
     /// The ports to choose the main clock from: those with a clock, and the chosen one.
@@ -117,7 +126,7 @@ final class MonitorModel {
         refresh()
     }
 
-    /// What the space bar does.
+    /// Starts or stops, as the one button does that is on.
     func toggleMonitoring() {
         if isRunning {
             stop()
@@ -153,9 +162,36 @@ final class MonitorModel {
         settings[port].displayName = name.isEmpty || name == settings.ports[port]?.portName ? nil : name
     }
 
+    /// Takes a rename of another port that is in progress.
+    func beginRename(_ port: PortID) {
+        guard renaming?.port != port else { return }
+        commitRename()
+        renaming = Renaming(port: port, text: settings.name(of: port))
+    }
+
+    /// Takes the rename of this port, if it is in progress; of any port without one.
+    func commitRename(_ port: PortID? = nil) {
+        guard let current = renaming, port == nil || current.port == port else { return }
+        renaming = nil
+        rename(current.port, to: current.text)
+    }
+
+    func commitRename(in group: PortGroup) {
+        for port in group.ports { commitRename(port.id) }
+    }
+
+    func cancelRename() {
+        renaming = nil
+    }
+
     /// The user began or ended to scroll the canvas.
     func userScrolling(_ isScrolling: Bool) {
         follow.userScrolling(isScrolling, now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// The panels are no longer on the canvas.
+    func canvasDisappeared() {
+        follow.canvasDisappeared(now: ProcessInfo.processInfo.systemUptime)
     }
 
     /// The canvas moved, for whatever reason.
@@ -163,8 +199,10 @@ final class MonitorModel {
         follow.moved(now: ProcessInfo.processInfo.systemUptime)
     }
 
-    /// Writes settings that wait to be written. To be called when the app quits.
+    /// Takes a rename in progress and writes settings that wait to be written. To be called when
+    /// the app quits.
     func saveSettings() {
+        commitRename()
         store.flush()
     }
 

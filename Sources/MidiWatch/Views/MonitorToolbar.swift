@@ -9,15 +9,15 @@ struct MonitorToolbar: ToolbarContent {
         ToolbarItemGroup(placement: .principal) {
             Button("Start", systemImage: "play.fill", action: model.start)
                 .disabled(!model.canStart)
-                .help("Start monitoring the selected ports (Space)")
+                .help("Start monitoring the selected ports (⌘↩)")
                 .labelStyle(.titleAndIcon)
             Button("Stop", systemImage: "stop.fill", action: model.stop)
                 .disabled(!model.canStop)
-                .help("Stop monitoring (Space)")
+                .help("Stop monitoring (⌘↩)")
                 .labelStyle(.titleAndIcon)
             Button("Reset", systemImage: "arrow.counterclockwise", action: model.reset)
                 .disabled(!model.canReset)
-                .help("Empty the canvas and the logs; monitoring goes on")
+                .help("Empty the canvas and the logs; monitoring goes on (⌘R)")
                 .labelStyle(.titleAndIcon)
         }
         ToolbarItemGroup(placement: .primaryAction) {
@@ -44,8 +44,7 @@ struct MainClockMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
-            Label(title, systemImage: "metronome")
-                .labelStyle(.titleAndIcon)
+            Text("Clock: \(Self.shortened(title))")
                 .accessibilityLabel("Main clock")
                 .accessibilityValue(title)
         }
@@ -54,6 +53,11 @@ struct MainClockMenu: View {
 
     private var title: String { model.settings.mainClock.map(model.settings.name(of:)) ?? "Automatic" }
 
+    /// The toolbar takes no notice of a width, so this keeps a long name from pushing the menu out of it.
+    static func shortened(_ name: String) -> String {
+        name.count > 14 ? name.prefix(13).trimmingCharacters(in: .whitespaces) + "…" : name
+    }
+
     /// With the port that is in use.
     private var automaticTitle: String {
         guard model.settings.mainClock == nil, let port = model.gridPort else { return "Automatic" }
@@ -61,17 +65,16 @@ struct MainClockMenu: View {
     }
 }
 
-/// The same in the menu bar. The space bar is not among the shortcuts, see `SpaceKey`.
+/// The same in the menu bar.
 struct MonitorCommands: Commands {
 
     @Bindable var model: MonitorModel
 
     var body: some Commands {
         CommandMenu("Monitor") {
-            Button("Start", action: model.start)
-                .disabled(!model.canStart)
-            Button("Stop", action: model.stop)
-                .disabled(!model.canStop)
+            Button(model.isRunning ? "Stop Monitoring" : "Start Monitoring", action: model.toggleMonitoring)
+                .disabled(!model.canToggle)
+                .keyboardShortcut(.return)
             Button("Reset", action: model.reset)
                 .disabled(!model.canReset)
                 .keyboardShortcut("r")
