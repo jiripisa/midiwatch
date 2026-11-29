@@ -7,11 +7,14 @@ public struct GridLine: Equatable, Sendable {
     public let strength: Double
     /// The beat in its bar, from 1; nil for a line in seconds.
     public let beat: Int?
+    /// Counts the beats; of one line it stays the same, or changes by a multiple of 512.
+    public let index: Int
 
-    public init(time: Double, strength: Double, beat: Int? = nil) {
+    public init(time: Double, strength: Double, beat: Int? = nil, index: Int = 0) {
         self.time = time
         self.strength = strength
         self.beat = beat
+        self.index = index
     }
 }
 
@@ -28,7 +31,7 @@ public enum BeatGrid {
         let from = now - window
         if let clock, clock.isRunning(now: now) {
             return clock.beats(in: from...now).map {
-                GridLine(time: $0.time, strength: $0.isBar ? strong : weak, beat: $0.number)
+                GridLine(time: $0.time, strength: $0.isBar ? strong : weak, beat: $0.number, index: $0.index)
             }
         }
         let step = window > wideWindow ? 2.0 : 1.0

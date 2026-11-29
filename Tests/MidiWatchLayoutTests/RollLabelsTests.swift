@@ -109,7 +109,9 @@ struct RollLabelsTests {
     }
 
     private func labels(_ times: [(time: Double, beat: Int)]) -> [String] {
-        let lines = times.map { GridLine(time: $0.time, strength: $0.beat == 1 ? 1 : 0.4, beat: $0.beat) }
+        let lines = times.enumerated().map { index, line in
+            GridLine(time: line.time, strength: line.beat == 1 ? 1 : 0.4, beat: line.beat, index: index)
+        }
         return RollLabels.beats(lines, layout(.leftToRight), now: 20, in: CGRect(x: 0, y: 0, width: 100, height: 100))
             .map { "\($0.text) at \(Int($0.position.x - RollLabels.beatGap))" }
     }
@@ -119,13 +121,66 @@ struct RollLabelsTests {
         labels((0..<9).map { (10 + Double($0) * interval, $0 % 4 + 1) })
     }
 
-    @Test("of crowded beats only those that collide are left out, bars first")
+    @Test("of crowded beats every second one has a number, or only the bars, or every second bar")
     func crowdedBeats() {
         #expect(beats(every: 1).map { $0.prefix(1) } == ["1", "3", "1", "3", "1"])
         #expect(beats(every: 0.5) == ["1 at 0", "1 at 20", "1 at 40"])
-        // The bars are 12 points apart: the last one, and the one before the last but one.
+        // The bars are 12 points apart.
         #expect(beats(every: 0.3) == ["1 at 0", "1 at 24"])
         #expect(beats(every: 2) == ["1 at 0", "2 at 20", "3 at 40", "4 at 60", "1 at 80"])
+    }
+
+    struct Roll: Sendable {
+        let orientation: RollOrientation
+        let extent: Double
+        let window: Double
+        let tempo: Double
+    }
+
+    private static let rolls = [
+        // The default view, where a beat has 13.75 points; a beat of 16.0; only bars; every second and every fourth bar.
+        Roll(orientation: .rising, extent: 220, window: 8, tempo: 120), Roll(orientation: .rising, extent: 220, window: 8, tempo: 103.125),
+        Roll(orientation: .rising, extent: 220, window: 16, tempo: 120), Roll(orientation: .rising, extent: 220, window: 32, tempo: 120),
+        Roll(orientation: .rising, extent: 220, window: 32, tempo: 300), Roll(orientation: .leftToRight, extent: 330, window: 8, tempo: 174),
+        Roll(orientation: .leftToRight, extent: 330, window: 2, tempo: 60), Roll(orientation: .leftToRight, extent: 330, window: 32, tempo: 90),
+    ]
+
+    @Test("at a steady tempo no number vanishes or comes back while its line is in view", arguments: rolls, [0, 0.0004])
+    func steadyNumbers(roll: Roll, jitter: Double) {
+        let isRising = roll.orientation == .rising
+        let size = isRising ? CGSize(width: 400, height: roll.extent) : CGSize(width: roll.extent, height: 260)
+        let layout = RollLayout(range: 48...71, size: size, orientation: roll.orientation, window: roll.window)
+        var clock = ClockTracker(), tick = 0
+        clock.start(at: 0)
+        // Some beats into a chunk of the clock's history, and over its end.
+        func advance(to now: Double) {
+            while true {
+                let time = Double(tick) * 60 / roll.tempo / 24 + (tick * 7919 % 13 < 6 ? jitter : -jitter)
+                guard time <= now else { return }
+                clock.tick(at: time)
+                tick += 1
+            }
+        }
+        advance(to: 500 * 60 / roll.tempo)
+        var shown: [Double: Bool] = [:], numbers = Set<String>()
+        let from = 500 * 60 / roll.tempo
+        for frame in 0..<(60 * 20) {
+            let now = from + Double(frame) / 60
+            advance(to: now)
+            let lines = BeatGrid.lines(clock: clock, window: roll.window, now: now)
+            let labels = RollLabels.beats(lines, layout, now: now, in: CGRect(origin: .zero, size: size))
+            numbers.formUnion(labels.map(\.text))
+            for line in lines {
+                let offset = layout.offset(of: line.time, now: now)
+                // With room for a number.
+                let place = isRising ? offset - 9 : offset + 7
+                guard isRising ? place >= 6 : place <= roll.extent - 4 else { continue }
+                let isShown = labels.contains { abs((isRising ? $0.position.y : $0.position.x) - place) < 0.001 }
+                #expect(shown[line.time] ?? isShown == isShown, "the number of \(line.time) at \(now)")
+                shown[line.time] = isShown
+            }
+        }
+        #expect(numbers.contains("1") && shown.values.contains(true))
     }
 
     @Test("the beat before a Start gives way to the bar after it, the other numbers stay")

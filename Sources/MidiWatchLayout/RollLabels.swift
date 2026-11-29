@@ -38,7 +38,7 @@ public enum RollLabels {
     /// Half the size of a beat number.
     static let halfHeight: CGFloat = 6
     static let halfWidth: CGFloat = 4
-    /// Beat numbers with less room along the time are left out.
+    /// Between beat numbers along the time.
     static let minimumSpacing: CGFloat = 16
     /// Octave names need more: along the keys when rising, and up them, where the names stand on several
     /// keys if those are thinner than a name.
@@ -77,18 +77,23 @@ public enum RollLabels {
         }
     }
 
-    /// The beat numbers of grid lines, beside them; `frame` is where the roll lies. Of two that are too
-    /// close one is left out: the beat of a bar and a beat, the earlier of two bars or two beats. Lines in
-    /// seconds have no number.
+    /// The beat numbers of grid lines, beside them; `frame` is where the roll lies. Crowded ones are thinned
+    /// by their number, so that at a steady tempo one stays as long as its line is in view. Lines in seconds
+    /// have no number.
     public static func beats(_ lines: [GridLine], _ layout: RollLayout, now: Double, in frame: CGRect) -> [RollLabel] {
         let isRising = layout.orientation == .rising
+        let step = beatStep(lines, pointsPerSecond: (isRising ? layout.size.height : layout.size.width) / layout.window)
         let beats = lines.compactMap { line in
-            line.beat.map { (number: $0, offset: layout.offset(of: line.time, now: now) + (isRising ? -beatGapRising : beatGap)) }
+            line.beat.flatMap { number in
+                isShown(number, line.index, step: step)
+                    ? (number: number, offset: layout.offset(of: line.time, now: now) + (isRising ? -beatGapRising : beatGap)) : nil
+            }
         }
         .filter { isRising ? $0.offset >= halfHeight : $0.offset <= layout.size.width - halfWidth }
+        // Where the tempo changes, or the beat before a Start, some may still collide: a bar stays, and the later one.
         var shown: [(number: Int, offset: CGFloat)] = []
         for beat in beats.reversed().filter({ $0.number == 1 }) + beats.reversed().filter({ $0.number != 1 })
-        where shown.allSatisfy({ abs($0.offset - beat.offset) >= minimumSpacing }) {
+        where shown.allSatisfy({ abs($0.offset - beat.offset) >= 2 * halfHeight }) {
             shown.append(beat)
         }
         return shown.sorted { $0.offset < $1.offset }.map { beat in
@@ -97,5 +102,23 @@ public enum RollLabels {
                 : CGPoint(x: frame.minX + beat.offset, y: frame.minY + beatInsetSideways)
             return RollLabel(text: "\(beat.number)", position: position)
         }
+    }
+
+    /// Of how many beats one has a number: 1, 2, 4 (a bar), 8, ...
+    private static func beatStep(_ lines: [GridLine], pointsPerSecond: CGFloat) -> Int {
+        let times = lines.filter { $0.beat != nil }.map(\.time)
+        let intervals = zip(times.dropFirst(), times).map { $0 - $1 }.sorted()
+        guard let median = intervals.dropFirst(intervals.count / 2).first, median > 0 else { return 1 }
+        // Without the shorter beat before a Start.
+        let regular = intervals.filter { abs($0 - median) < median / 4 }
+        // To 0.1 BPM, so that the jitter of a clock changes nothing.
+        let tempo = max((600 * Double(regular.count) / regular.reduce(0, +)).rounded() / 10, 0.1)
+        var step = 1
+        while pointsPerSecond * 60 / tempo * CGFloat(step) < minimumSpacing, step < 256 { step *= 2 }
+        return step
+    }
+
+    private static func isShown(_ number: Int, _ index: Int, step: Int) -> Bool {
+        step <= 4 ? (number - 1) % step == 0 : number == 1 && index / 4 % (step / 4) == 0
     }
 }

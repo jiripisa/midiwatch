@@ -157,15 +157,16 @@ public struct ClockTracker: Sendable {
         return age >= 0 && age < Self.flashDuration
     }
 
-    /// Recorded beats with a time inside the closed range, oldest first.
-    public func beats(in r: ClosedRange<Double>) -> [(time: Double, isBar: Bool, number: Int)] {
-        var result: [(time: Double, isBar: Bool, number: Int)] = []
+    /// Recorded beats with a time inside the closed range, oldest first. `index` counts all beats; that
+    /// of a beat stays the same, but for a multiple of the chunk size when old chunks go.
+    public func beats(in r: ClosedRange<Double>) -> [(time: Double, isBar: Bool, number: Int, index: Int)] {
+        var result: [(time: Double, isBar: Bool, number: Int, index: Int)] = []
         for (index, chunk) in chunks.enumerated() {
             let skip = index == 0 ? headSkip : 0
             guard let first = chunk.beats.last, first.time >= r.lowerBound,
                   let oldest = chunk.beats.dropFirst(skip).first, oldest.time <= r.upperBound else { continue }
-            for beat in chunk.beats[skip...] where beat.time >= r.lowerBound && beat.time <= r.upperBound {
-                result.append((time: beat.time, isBar: beat.isBar, number: beat.number))
+            for (place, beat) in zip(skip..., chunk.beats[skip...]) where beat.time >= r.lowerBound && beat.time <= r.upperBound {
+                result.append((time: beat.time, isBar: beat.isBar, number: beat.number, index: index * Self.chunkSize + place))
             }
         }
         return result
