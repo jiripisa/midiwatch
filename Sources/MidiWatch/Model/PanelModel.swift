@@ -1,0 +1,170 @@
+import MidiWatchCore
+import Observation
+
+/// The time a roll shows as "now", and the clock its grid follows; without one it is in seconds.
+struct DisplayTime: Sendable {
+    let now: Double
+    let grid: ClockTracker?
+}
+
+/// What was shown at the moment of muting.
+struct FrozenData {
+    let port: PortSnapshot
+    let time: DisplayTime
+}
+
+/// One section of a panel. What is set to the value it has already does not notify its observers
+/// (`@Observable` compares what is `Equatable`), so a view redraws only for what it really shows.
+@MainActor
+@Observable
+final class SectionModel: Identifiable {
+
+    let id: SectionID
+    private(set) var settings: SectionSettings
+    /// Minimised to a strip.
+    private(set) var isHidden = false
+    private(set) var content: SectionContent
+    /// The activity lamp; dark while the section or its panel is muted.
+    private(set) var isActive = false
+    /// For the roll to ask as it draws; nil when there is none. Not observed, see `content`.
+    @ObservationIgnored private(set) var roll: RollSource?
+    /// Set while muted, by the section itself or by its panel.
+    @ObservationIgnored private(set) var frozenTime: DisplayTime?
+    @ObservationIgnored private var lastActivity = 0.0
+
+    init(_ id: SectionID) {
+        self.id = id
+        settings = SectionSettings()
+        content = SectionContent(id, PortSnapshot(), enabled: [])
+    }
+
+    func update(_ port: PortSnapshot, _ portSettings: PortSettings, channelCount: Int, frozenTime: DisplayTime?) {
+        roll = RollSource(id, port, enabled: portSettings.enabledKinds)
+        self.frozenTime = frozenTime
+        lastActivity = port.lastActivity(of: id)
+        settings = portSettings[id]
+        isHidden = SectionRules.isHidden(id, settings, channelCount: channelCount)
+        content = SectionContent(id, port, enabled: portSettings.enabledKinds)
+    }
+
+    func updateLamp(now: Double, isLive: Bool) {
+        isActive = isLive && frozenTime == nil && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
+    }
+}
+
+/// The panel of one port. It also keeps what is known of a selected port that has no panel yet.
+@MainActor
+@Observable
+final class PanelModel: Identifiable {
+
+    let id: PortID
+    private(set) var name: String
+    private(set) var settings: PortSettings
+    private(set) var sections: [SectionModel] = []
+    /// Nil when there has been no clock, or it is filtered out.
+    private(set) var clock: ClockDisplay?
+    /// Nil when there has been no transport message, or they are filtered out.
+    private(set) var transport: TransportDisplay?
+    /// The activity lamp; dark while muted.
+    private(set) var isActive = false
+    // The state of the port, shown also while muted.
+    private(set) var isOnline = false
+    /// The source is there but could not be connected.
+    private(set) var linkFailed = false
+    /// Messages lost since the last reset.
+    private(set) var lost = 0
+
+    @ObservationIgnored private(set) var firstSeen: Double?
+    @ObservationIgnored private(set) var lastActivity = 0.0
+    /// How often the displayed data were built; for tests.
+    @ObservationIgnored private(set) var rebuilds = 0
+
+    @ObservationIgnored private var version: Int?
+    @ObservationIgnored private(set) var live = PortSnapshot()
+    @ObservationIgnored private var frozen: FrozenData?
+    /// Of all muted sections, also those the filter hides now.
+    @ObservationIgnored private var frozenSections: [SectionID: FrozenData] = [:]
+    @ObservationIgnored private var needsRebuild = true
+
+    /// What is muted from the beginning shows nothing until it is unmuted.
+    init(id: PortID, name: String, settings: PortSettings, time: DisplayTime) {
+        self.id = id
+        self.name = name
+        self.settings = settings
+        if settings.isMuted { frozen = FrozenData(port: PortSnapshot(), time: time) }
+    }
+
+    /// Whether the port has a panel.
+    var hasPanel: Bool {
+        PanelRules.hasPanel(firstSeen: firstSeen, seen: live.seenKinds.keys, enabled: settings.enabledKinds)
+    }
+
+    func needsRead(_ summary: PortSummary) -> Bool { summary.version != version }
+
+    /// `snapshot` is nil when it did not change, see `needsRead`.
+    func update(_ summary: PortSummary, _ snapshot: PortSnapshot?) {
+        firstSeen = summary.firstSeen
+        lastActivity = summary.lastActivity
+        isOnline = summary.isOnline
+        linkFailed = summary.linkFailed
+        lost = summary.lost
+        guard let snapshot else { return }
+        // The snapshot may be newer than the summary; then the next version only repeats it.
+        version = summary.version
+        live = snapshot
+        needsRebuild = true
+    }
+
+    /// `time` is what is displayed now.
+    func update(name: String, settings new: PortSettings, time: DisplayTime) {
+        self.name = name
+        let old = settings
+        guard new != old else { return }
+        let shown = frozen ?? FrozenData(port: live, time: time)
+        if new.isMuted != old.isMuted { frozen = new.isMuted ? shown : nil }
+        for section in SectionRules.sections(live.channels, enabled: Set(MessageKind.allCases)) {
+            if !new[section].isMuted {
+                frozenSections[section] = nil
+            } else if !old[section].isMuted {
+                frozenSections[section] = shown
+            }
+        }
+        settings = new
+        needsRebuild = true
+    }
+
+    /// Builds what is displayed, if it may have changed.
+    func rebuildIfNeeded(time: DisplayTime) {
+        guard needsRebuild else { return }
+        needsRebuild = false
+        rebuilds += 1
+        let port = frozen?.port ?? live
+        let ids = SectionRules.sections(port.channels, enabled: settings.enabledKinds)
+        if ids != sections.map(\.id) {
+            let existing = Dictionary(uniqueKeysWithValues: sections.map { ($0.id, $0) })
+            sections = ids.map { existing[$0] ?? SectionModel($0) }
+        }
+        for section in sections {
+            if settings[section.id].isMuted, frozenSections[section.id] == nil {
+                frozenSections[section.id] = FrozenData(port: PortSnapshot(), time: time)
+            }
+            let shown = frozenSections[section.id] ?? frozen
+            section.update(
+                shown?.port ?? live, settings, channelCount: ids.count - 1, frozenTime: shown?.time
+            )
+        }
+    }
+
+    /// Lamps and tempo depend also on the time.
+    func updateTime(now: Double, isRunning: Bool) {
+        let isLive = isRunning && frozen == nil
+        let port = frozen?.port ?? live, shownNow = frozen?.time.now ?? now
+        isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
+        clock = ClockDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
+        transport = TransportDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
+        for section in sections { section.updateLamp(now: now, isLive: isRunning) }
+    }
+
+    /// While muted, the newest log entry to show, -1 for none.
+    var newestLogEntry: Int? { frozen.map { $0.port.newestEntry ?? -1 } }
+}

@@ -1,0 +1,318 @@
+import Foundation
+import Testing
+@testable import MidiWatchCore
+
+private func id(_ n: Int32) -> PortID { PortID(rawValue: n) }
+
+private func source(_ n: Int32, _ name: String = "Keys", device: String = "Device", online: Bool = true) -> MIDISourceInfo {
+    MIDISourceInfo(id: id(n), portName: name, deviceName: device, isOnline: online)
+}
+
+/// Settings that have seen `sources`, with a display name for each.
+private func saved(_ sources: MIDISourceInfo...) -> AppSettings {
+    var settings = AppSettings()
+    settings.adopt(sources)
+    for source in sources { settings[source.id].displayName = "Mine \(source.id.rawValue)" }
+    return settings
+}
+
+@Suite("Settings")
+struct SettingsTests {
+
+    private let knob = KnobKey(channel: ChannelKey(group: 1, channel: 3), control: .parameter(.nrpn(260)))
+
+    private var everything: AppSettings {
+        var settings = saved(source(1, "Port 1"), source(-5, "Port 2"))
+        settings.selectedPorts = [id(1), id(-5)]
+        settings.sidebarVisible = false
+        settings.followActivity = true
+        settings.keepDisplayAwake = true
+        settings.mainClock = id(-5)
+        settings[id(1)] = PortSettings(
+            displayName: "TEO-5", enabledKinds: [.notes, .clock], isMuted: true, isHidden: true,
+            sections: ["all": SectionSettings(isHidden: false)], controlNames: [:]
+        )
+        settings[id(1)][knob] = "Cutoff"
+        settings[id(1)][.channel(knob.channel)] = SectionSettings(
+            isMuted: true, isHidden: true, rollOpen: true, view: .leftToRight, window: 24, range: .full128
+        )
+        return settings
+    }
+
+    @Test("Round trip through JSON keeps everything")
+    func roundTrip() throws {
+        let data = try JSONEncoder().encode(everything)
+        #expect(try JSONDecoder().decode(AppSettings.self, from: data) == everything)
+        #expect(everything[id(1)][knob] == "Cutoff")
+        #expect(everything[id(1)].controlNames.count == 1)
+        #expect(everything[id(1)][.channel(knob.channel)].window == 24)
+    }
+
+    @Test("Defaults")
+    func defaults() {
+        let settings = AppSettings()
+        #expect(settings.selectedPorts.isEmpty && settings.mainClock == nil)
+        #expect(settings.sidebarVisible && !settings.followActivity && !settings.keepDisplayAwake)
+        let port = settings[id(9)]
+        #expect(port.enabledKinds == Set(MessageKind.allCases))
+        #expect(!port.isMuted && !port.isHidden && port.displayName == nil)
+        let section = port[.all]
+        #expect(!section.isMuted && section.isHidden == nil && !section.rollOpen)
+        #expect(section.view == .rising && section.range == .automatic)
+        #expect(SectionSettings.windowRange.contains(section.window))
+    }
+
+    @Test("Settings that a file lacks get their defaults")
+    func missingKeys() throws {
+        let json = #"{"sidebarVisible": false, "ports": {"7": {"settings": {"isMuted": true, "sections": {"all": {}}}}}}"#
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
+        #expect(!settings.sidebarVisible)
+        #expect(settings[id(7)].isMuted)
+        #expect(settings[id(7)].enabledKinds == Set(MessageKind.allCases))
+        #expect(settings[id(7)][.all] == SectionSettings())
+    }
+
+    @Test("The window is kept within 2 to 32 s, also when read", arguments: [(0.5, 2.0), (8, 8), (100, 32)])
+    func window(value: Double, expected: Double) throws {
+        var section = SectionSettings()
+        section.window = value
+        #expect(section.window == expected)
+        #expect(SectionSettings(window: value).window == expected)
+        let json = #"{"window": \#(value)}"#
+        #expect(try JSONDecoder().decode(SectionSettings.self, from: Data(json.utf8)).window == expected)
+    }
+
+    @Test("An emptied control name is removed")
+    func emptyName() {
+        var port = PortSettings()
+        port[knob] = "Cutoff"
+        port[KnobKey(channel: knob.channel, control: .cc(4))] = "Other"
+        port[knob] = ""
+        #expect(port[knob] == nil && port.controlNames.count == 1)
+        let rpn = KnobKey(channel: knob.channel, control: .parameter(.rpn(260)))
+        let otherChannel = KnobKey(channel: ChannelKey(group: 0, channel: 3), control: knob.control)
+        port[rpn] = "A"
+        port[otherChannel] = "B"
+        #expect(port[rpn] == "A" && port[otherChannel] == "B" && port[knob] == nil)
+    }
+
+    // MARK: Which saved port a source is
+
+    @Test("The same ID is the same port, whatever its name")
+    func sameID() {
+        let settings = saved(source(1, "Keys"))
+        #expect(settings.resolve(source(1, "Renamed"), among: [source(1, "Renamed")]) == id(1))
+    }
+
+    @Test("One saved port of the name is absent and one new port has the name: it is the same port")
+    func nameFallback() {
+        let settings = saved(source(1), source(2, "Pads"))
+        let now = [source(7), source(2, "Pads")]
+        #expect(settings.resolve(now[0], among: now) == id(1))
+        #expect(settings.resolve(now[1], among: now) == id(2))
+    }
+
+    @Test("A name no saved port has is a new port")
+    func otherName() {
+        let settings = saved(source(1))
+        #expect(settings.resolve(source(7, "Pads"), among: [source(7, "Pads")]) == nil)
+    }
+
+    @Test("The saved port is still there: a second one of its name is a new port")
+    func notAbsent() {
+        let settings = saved(source(1))
+        let now = [source(1), source(7)]
+        #expect(settings.resolve(now[0], among: now) == id(1))
+        #expect(settings.resolve(now[1], among: now) == nil)
+    }
+
+    @Test("Present but offline is not absent")
+    func offline() {
+        let now = [source(1, online: false), source(7)]
+        #expect(saved(source(1)).resolve(now[1], among: now) == nil)
+    }
+
+    @Test("Two new ports of the name: neither is the saved one")
+    func twoNew() {
+        let now = [source(7), source(8)]
+        #expect(now.allSatisfy { saved(source(1)).resolve($0, among: now) == nil })
+    }
+
+    @Test("Two absent saved ports of the name: the new one is neither")
+    func twoAbsent() {
+        #expect(saved(source(1), source(2)).resolve(source(7), among: [source(7)]) == nil)
+    }
+
+    @Test("Two identical controllers never swap, however they come and go")
+    func neverSwap() {
+        var settings = saved(source(1), source(2))
+        let one = settings[id(1)], two = settings[id(2)]
+        #expect(one != two)
+        for now in [[source(2)], [source(1)], [source(2), source(1)], [], [source(1), source(2)]] {
+            settings.adopt(now)
+            #expect(settings[id(1)] == one && settings[id(2)] == two)
+        }
+    }
+
+    @Test("A controller that was only seen, never set up, does not take over its absent twin's settings")
+    func seenTwin() {
+        var settings = saved(source(1))
+        let one = settings[id(1)]
+        settings.adopt([source(1), source(2)])
+        settings.adopt([source(2)])
+        #expect(settings[id(1)] == one && settings[id(2)] == PortSettings())
+    }
+
+    @Test("One of two identical controllers comes back with a new ID while the other stays")
+    func oneOfTwo() {
+        var settings = saved(source(1), source(2))
+        let one = settings[id(1)], two = settings[id(2)]
+        settings.adopt([source(2), source(7)])
+        #expect(settings[id(7)] == one && settings[id(2)] == two && settings[id(1)] == PortSettings())
+    }
+
+    @Test("A re-keyed port keeps its settings, selection and main clock under the new ID only")
+    func rekey() {
+        var settings = saved(source(1), source(2, "Pads"))
+        let before = settings[id(1)]
+        settings.selectedPorts = [id(1), id(2)]
+        settings.mainClock = id(1)
+        settings.adopt([source(7), source(2, "Pads")])
+        #expect(settings[id(7)] == before && settings[id(1)] == PortSettings())
+        #expect(settings.selectedPorts == [id(7), id(2)] && settings.mainClock == id(7))
+        // The old ID is not known any more, and the new one is.
+        #expect(settings.resolve(source(1), among: [source(1), source(7)]) == nil)
+        #expect(settings.resolve(source(7), among: [source(7)]) == id(7))
+    }
+
+    @Test("A source's new name is remembered, and an absent one keeps its last")
+    func remembersNames() {
+        var settings = saved(source(1))
+        settings.adopt([source(1, "Renamed", device: "New")])
+        settings.adopt([])
+        #expect(settings.ports[id(1)]?.portName == "Renamed" && settings.ports[id(1)]?.deviceName == "New")
+        #expect(settings.resolve(source(7, "Renamed"), among: [source(7, "Renamed")]) == id(1))
+    }
+
+    @Test("A change of settings alone does not lose the remembered name")
+    func subscriptKeepsName() {
+        var settings = saved(source(1))
+        settings[id(1)].isMuted = true
+        #expect(settings.ports[id(1)]?.portName == "Keys")
+    }
+}
+
+@Suite("SettingsStore")
+struct SettingsStoreTests {
+
+    /// A directory that does not exist yet, removed afterwards.
+    private func withDirectory(_ body: (URL) async throws -> Void) async throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appending(path: "MidiWatchTests-\(UUID().uuidString)/MidiWatch", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory.deletingLastPathComponent()) }
+        try await body(directory)
+    }
+
+    private func file(_ directory: URL) -> URL { directory.appending(path: "settings.json") }
+    private func bad(_ directory: URL) -> URL { directory.appending(path: "settings.json.bad") }
+
+    private func muted(_ n: Int32) -> AppSettings {
+        var settings = AppSettings()
+        settings[id(n)].isMuted = true
+        return settings
+    }
+
+    @Test("First launch: defaults, and nothing is written")
+    func firstLaunch() async throws {
+        try await withDirectory { directory in
+            #expect(SettingsStore(directory: directory).load() == AppSettings())
+            #expect(!FileManager.default.fileExists(atPath: directory.path))
+        }
+    }
+
+    @Test("What was saved is loaded by the next store")
+    func saveAndLoad() async throws {
+        try await withDirectory { directory in
+            let store = SettingsStore(directory: directory)
+            store.save(muted(1))
+            store.flush()
+            #expect(SettingsStore(directory: directory).load() == muted(1))
+            let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            #expect(files == ["settings.json"])
+        }
+    }
+
+    @Test("Saving waits, and then writes the newest settings once")
+    func debounce() async throws {
+        try await withDirectory { directory in
+            let store = SettingsStore(directory: directory, delay: 0.3)
+            for n in 1...5 { store.save(muted(Int32(n))) }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(!FileManager.default.fileExists(atPath: file(directory).path))
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !FileManager.default.fileExists(atPath: file(directory).path), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(SettingsStore(directory: directory).load() == muted(5))
+            // Nothing is left to be written over a later file.
+            try Data("{}".utf8).write(to: file(directory))
+            store.flush()
+            let content = try Data(contentsOf: file(directory))
+            #expect(content == Data("{}".utf8))
+        }
+    }
+
+    @Test("Settings that were not written yet are, also when the store is let go of")
+    func lateWrite() async throws {
+        try await withDirectory { directory in
+            SettingsStore(directory: directory, delay: 0.05).save(muted(3))
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !FileManager.default.fileExists(atPath: file(directory).path), ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(SettingsStore(directory: directory).load() == muted(3))
+        }
+    }
+
+    @Test("A damaged or unknown file gives defaults and is kept", arguments: [
+        "not json", "", "{}", "[]",
+        #"{"version": 2, "settings": {}}"#,
+        #"{"version": 1}"#,
+        #"{"version": 1, "settings": {"sidebarVisible": "yes"}}"#,
+        #"{"version": 1, "settings": {"ports": {"x": {}}}}"#,
+        #"{"version": 1, "settings": {"ports": {"1": {"settings": {"enabledKinds": ["unheardOf"]}}}}}"#,
+    ])
+    func damaged(content: String) async throws {
+        try await withDirectory { directory in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data("older".utf8).write(to: bad(directory))
+            try Data(content.utf8).write(to: file(directory))
+            let store = SettingsStore(directory: directory)
+            #expect(store.load() == AppSettings())
+            let kept = try Data(contentsOf: bad(directory))
+            #expect(kept == Data(content.utf8))
+            #expect(!FileManager.default.fileExists(atPath: file(directory).path))
+            store.save(muted(1))
+            store.flush()
+            #expect(store.load() == muted(1))
+            let stillKept = try Data(contentsOf: bad(directory))
+            #expect(stillKept == kept)
+        }
+    }
+
+    @Test("A save that fails is tried again by the next flush")
+    func failedSave() async throws {
+        try await withDirectory { directory in
+            // A file where the directory should be.
+            let parent = directory.deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+            try Data().write(to: URL(filePath: parent.path + "/MidiWatch"))
+            let store = SettingsStore(directory: directory)
+            store.save(muted(1))
+            store.flush()
+            try FileManager.default.removeItem(at: URL(filePath: parent.path + "/MidiWatch"))
+            store.flush()
+            #expect(store.load() == muted(1))
+        }
+    }
+}

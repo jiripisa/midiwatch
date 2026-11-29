@@ -25,7 +25,7 @@ public struct KnobKey: Hashable, Sendable {
     }
 }
 
-public struct KnobState: Sendable {
+public struct KnobState: Equatable, Sendable {
     public let key: KnobKey
     public var value: ControlValue
     /// The time of the last message of this knob, also when the value did not change.
@@ -46,6 +46,10 @@ public struct ChannelState: Sendable {
     public var polyPressure: [UInt8: ControlValue] = [:]
     public var program: UInt8?
     public var lastActivity: Double = 0
+    /// The kinds of the messages it received.
+    public var seenKinds: Set<MessageKind> = []
+    /// From the lowest to the highest note that was played; nil before the first one.
+    public var playedNotes: ClosedRange<UInt8>?
 
     public init() {}
 }
@@ -140,12 +144,15 @@ public struct PortState: Sendable {
         let isParameterPart = parameters.isParameterController(m)
         var channel = channels[key] ?? ChannelState()
         channel.lastActivity = time
+        if let kind = m.kind { channel.seenKinds.insert(kind) }
         let pendingSix = links[key]?.lastSix
         links[key]?.lastSix = nil
 
         switch m {
         case .noteOn(_, let note, let velocity):
             notes.noteOn(key, note, velocity: velocity.normalized, at: time)
+            let played = channel.playedNotes ?? note...note
+            channel.playedNotes = min(played.lowerBound, note)...max(played.upperBound, note)
             channel.polyPressure[note] = nil
         case .noteOff(_, let note, _):
             notes.noteOff(key, note, at: time)

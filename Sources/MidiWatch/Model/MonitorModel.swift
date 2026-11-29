@@ -1,0 +1,201 @@
+import Foundation
+import MidiWatchCore
+import Observation
+
+/// What the window shows and does. The views read it, change `settings`, and call its methods; the
+/// display link calls `refresh` each frame.
+@MainActor
+@Observable
+final class MonitorModel {
+
+    private(set) var isRunning = false
+    /// The selected ports that have received something to show, in the order they were first seen.
+    /// The hidden ones are among them.
+    private(set) var panels: [PanelModel] = []
+    private(set) var portGroups: [PortGroup] = []
+    /// The ports whose activity lamp in the port list is lit, whatever is filtered or muted.
+    private(set) var activePorts: Set<PortID> = []
+    /// The port whose clock makes the grid of the rolls; nil when the grid is in seconds.
+    private(set) var gridPort: PortID?
+    /// The selected ports that have sent a clock, in the order they were first seen.
+    private(set) var clockPorts: [PortID] = []
+    /// A change takes effect at once and is saved.
+    var settings: AppSettings {
+        didSet { settingsChanged(from: oldValue) }
+    }
+
+    @ObservationIgnored private let engine: MonitorEngine
+    @ObservationIgnored private let readSources: () -> [MIDISourceInfo]
+    @ObservationIgnored private let store: SettingsStore
+    @ObservationIgnored private let activity: MonitoringActivity
+    @ObservationIgnored private var sources: [MIDISourceInfo] = []
+    /// What the engine was told of the ports; it takes the others for available.
+    @ObservationIgnored private var isAvailable: [PortID: Bool] = [:]
+    /// Of all selected ports with a state, also those that have no panel.
+    @ObservationIgnored private var ports: [PortID: PanelModel] = [:]
+    /// As of the last refresh.
+    @ObservationIgnored private var time: DisplayTime
+
+    /// Does not start monitoring. `sources` lists the sources there are now.
+    init(
+        engine: MonitorEngine, sources: @escaping () -> [MIDISourceInfo], store: SettingsStore,
+        activity: MonitoringActivity = MonitoringActivity()
+    ) {
+        self.engine = engine
+        self.readSources = sources
+        self.store = store
+        self.activity = activity
+        settings = store.load()
+        time = DisplayTime(now: engine.now, grid: nil)
+        engine.setSelection(settings.selectedPorts)
+        sourcesChanged()
+    }
+
+    // MARK: Actions
+
+    func start() {
+        // First, so that the engine is never slowed down.
+        activity.isOn = true
+        engine.start()
+        isRunning = true
+        refresh()
+    }
+
+    func stop() {
+        engine.stop()
+        activity.isOn = false
+        isRunning = false
+        refresh()
+    }
+
+    /// Removes all panels; they return with their next message.
+    func reset() {
+        engine.reset()
+        // With them goes what they show while muted.
+        ports.removeAll()
+        refresh()
+    }
+
+    func setSelected(_ ports: some Sequence<PortID>, _ isSelected: Bool) {
+        if isSelected {
+            settings.selectedPorts.formUnion(ports)
+        } else {
+            settings.selectedPorts.subtract(ports)
+        }
+    }
+
+    /// Writes settings that wait to be written. To be called when the app quits.
+    func saveSettings() {
+        store.flush()
+    }
+
+    /// To be called after every change of the MIDI setup. Reads the list of sources itself, as an
+    /// older one could tell the engine that a port has gone that is back already.
+    func sourcesChanged() {
+        sources = readSources()
+        reportAvailability()
+        // May change the selection, if a port has a new ID.
+        var adopted = settings
+        adopted.adopt(sources)
+        if adopted != settings {
+            settings = adopted
+        } else {
+            updatePortGroups()
+            refresh()
+        }
+    }
+
+    /// Brings everything up to date. Cheap when nothing changed.
+    func refresh() {
+        let summaries = engine.summaries().filter { settings.selectedPorts.contains($0.id) }
+        let known = Set(summaries.map(\.id))
+        for id in ports.keys where !known.contains(id) { ports[id] = nil }
+        for summary in summaries {
+            let panel = ports[summary.id] ?? PanelModel(
+                id: summary.id, name: settings.name(of: summary.id), settings: settings[summary.id], time: time
+            )
+            ports[summary.id] = panel
+            panel.update(summary, panel.needsRead(summary) ? engine.read(summary.id) { PortSnapshot($0) } : nil)
+        }
+        // After reading, so that no message is newer.
+        let now = engine.now
+        updateGrid(now)
+        for panel in ports.values {
+            panel.rebuildIfNeeded(time: time)
+            panel.updateTime(now: now, isRunning: isRunning)
+        }
+        updateLists(now)
+    }
+
+    // MARK: Queries
+
+    /// What the roll of a section shows as "now", and its grid; for each frame.
+    func displayTime(_ section: SectionModel) -> DisplayTime {
+        section.frozenTime ?? DisplayTime(now: engine.now, grid: time.grid)
+    }
+
+    /// A page of a port's log, newest first, starting below the entry `before`. It has the kinds the
+    /// filter lets through; that of a muted panel ends where it was muted.
+    func log(_ port: PortID, limit: Int, before: Int? = nil) -> [LogEntry] {
+        let kinds = settings[port].enabledKinds
+        var end = before
+        if let newest = ports[port]?.newestLogEntry { end = min(end ?? .max, newest + 1) }
+        return engine.read(port) { $0.history.entries(matching: kinds, limit: limit, before: end) } ?? []
+    }
+
+    /// The given entries, for the raw messages of a composed line; those that are no longer kept are left out.
+    func logEntries(_ port: PortID, ids: [Int]) -> [LogEntry] {
+        engine.read(port) { state in ids.compactMap { state.history.entry(id: $0) } } ?? []
+    }
+
+    // MARK: Changes
+
+    private func settingsChanged(from old: AppSettings) {
+        guard settings != old else { return }
+        store.save(settings)
+        if settings.selectedPorts != old.selectedPorts { engine.setSelection(settings.selectedPorts) }
+        for panel in ports.values {
+            panel.update(name: settings.name(of: panel.id), settings: settings[panel.id], time: time)
+        }
+        updatePortGroups()
+        refresh()
+    }
+
+    private func updatePortGroups() {
+        portGroups = PortGroup.groups(of: sources, settings: settings)
+    }
+
+    /// Tells the engine of the ports that went away or offline, and of those that came back. Also
+    /// of the ones that are not selected, so that it knows when they are.
+    private func reportAvailability() {
+        let online = Set(sources.filter(\.isOnline).map(\.id))
+        for id in online.union(sources.map(\.id)).union(settings.selectedPorts).union(isAvailable.keys) {
+            let wasAvailable = isAvailable[id] ?? true
+            isAvailable[id] = online.contains(id)
+            if wasAvailable, !online.contains(id) { engine.portDisappeared(id) }
+            if !wasAvailable, online.contains(id) { engine.portReappeared(id) }
+        }
+    }
+
+    private func updateGrid(_ now: Double) {
+        let candidates = ports.values.map {
+            MainClock.Candidate(
+                id: $0.id, firstSeen: $0.firstSeen, isOnline: $0.isOnline, isRunning: $0.live.clock.isRunning(now: now)
+            )
+        }
+        gridPort = MainClock.port(chosen: settings.mainClock, among: candidates)
+        time = DisplayTime(now: now, grid: gridPort.flatMap { ports[$0]?.live.clock })
+    }
+
+    private func updateLists(_ now: Double) {
+        let seen = ports.values.filter { $0.firstSeen != nil }
+            .sorted { ($0.firstSeen ?? 0, $0.id.rawValue) < ($1.firstSeen ?? 0, $1.id.rawValue) }
+        let newPanels = seen.filter(\.hasPanel)
+        // Panels are not `Equatable`, so setting the same ones would notify the observers.
+        if !newPanels.elementsEqual(panels, by: ===) { panels = newPanels }
+        clockPorts = seen.filter { $0.live.seenKinds[.clock] != nil }.map(\.id)
+        activePorts = Set(
+            seen.filter { isRunning && ActivityLamp.isLit(lastActivity: $0.lastActivity, now: now) }.map(\.id)
+        )
+    }
+}

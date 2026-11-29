@@ -578,4 +578,44 @@ struct PortStateTests {
         #expect(results == [false, false, true, true, true, true])
         #expect(s.seenKinds[.sysEx] == nil)
     }
+
+    // MARK: What a channel has received
+
+    @Test("A channel knows the kinds it received, each channel its own")
+    func channelSeenKinds() {
+        var s = PortState()
+        let messages: [(RawPacket, MessageKind)] = [
+            (noteOn(60), .notes), (noteOff(61, channel: 1), .notes),
+            (midi1(0xA, channel: 2, 60, 5), .aftertouch), (midi1(0xD, channel: 3, 5), .aftertouch),
+            (cc(74, 1, channel: 4), .controllers), (cc(99, 1, channel: 5), .controllers),
+            (cc(120, 0, channel: 6), .controllers),
+            (midi1(0xC, channel: 7, 5), .program), (midi1(0xE, channel: 8, 0, 64), .pitchBend),
+            (packet(0x4039_0102, 5, count: 2), .controllers),
+        ]
+        for (channel, (message, kind)) in messages.enumerated() {
+            s.apply(message, seconds: 1)
+            #expect(s.channels[key(UInt8(channel))]?.seenKinds == [kind])
+        }
+        s.apply(cc(74, 1), seconds: 2)
+        #expect(s.channels[key(0)]?.seenKinds == [.notes, .controllers])
+        s.apply(packet(0x10F8_0000), seconds: 3)
+        s.breakContinuity(at: 4)
+        #expect(s.channels[key(0)]?.seenKinds == [.notes, .controllers])
+        #expect(s.channels.count == messages.count)
+    }
+
+    @Test("A channel knows the range of the notes it played, which only grows")
+    func playedRange() {
+        var s = PortState()
+        s.apply(cc(74, 1), seconds: 1)
+        s.apply(noteOff(10), seconds: 1)
+        #expect(s.channels[key(0)]?.playedNotes == nil)
+        s.apply(noteOn(60), seconds: 1)
+        #expect(s.channels[key(0)]?.playedNotes == 60...60)
+        s.apply(noteOff(60), seconds: 2)
+        for note: UInt32 in [64, 48, 50] { s.apply(noteOn(note), seconds: 3) }
+        s.apply(noteOn(100, channel: 1), seconds: 3)
+        s.breakContinuity(at: 4)
+        #expect(s.channels[key(0)]?.playedNotes == 48...64)
+    }
 }
