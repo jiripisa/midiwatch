@@ -97,7 +97,7 @@ struct RollLayoutTests {
         #expect(t.map(\.note) == [60, 61])
     }
 
-    @Test("brightness is the velocity with a floor of 0.2")
+    @Test("brightness rises strictly with the velocity, from a floor of 0.2 to 1")
     func brightness() {
         let spans = [
             NoteSpan(note: 60, channel: ch0, velocity: 0.8, start: 9, end: nil),
@@ -105,7 +105,30 @@ struct RollLayoutTests {
             NoteSpan(note: 64, channel: ch0, velocity: 1.5, start: 9, end: nil),
         ]
         let t = rising().trails(spans: spans, now: 10)
-        #expect(t.map(\.brightness) == [0.8, 0.2, 1.0])
+        #expect(t[1].brightness > 0.2 && t[1].brightness < t[0].brightness && t[2].brightness == 1)
+        let all = (0...127).map { NoteSpan(note: 60, channel: ch0, velocity: Double($0) / 127, start: Double($0) * 0.05, end: Double($0) * 0.05 + 0.01) }
+        let rising = self.rising().trails(spans: all, now: 8).map(\.brightness)
+        #expect(rising.first == 0.2 && rising.last == 1 && zip(rising, rising.dropFirst()).allSatisfy { $0 < $1 })
+    }
+
+    @Test("two notes of one key that touch in time have a gap between them; with a pause they keep their ends", arguments: RollOrientation.allCases)
+    func touching(orientation: RollOrientation) {
+        let layout = orientation == .rising ? rising() : sideways()
+        func gap(_ pause: Double, channel: ChannelKey = ChannelKey(group: 0, channel: 0), length: Double = 2) -> (gap: CGFloat, first: CGFloat) {
+            let t = layout.trails(spans: [
+                NoteSpan(note: 60, channel: ch0, velocity: 1, start: 4, end: 4 + length),
+                NoteSpan(note: 60, channel: channel, velocity: 1, start: 4 + length + pause, end: nil),
+            ], now: 10)
+            return orientation == .rising ? (t[1].rect.minY - t[0].rect.maxY, t[0].rect.height) : (t[1].rect.minX - t[0].rect.maxX, t[0].rect.width)
+        }
+        // 10 points per second.
+        #expect(abs(gap(0).gap - 1) < 1e-9 && abs(gap(0).first - 19) < 1e-9)
+        #expect(abs(gap(0.05).gap - 1) < 1e-9)
+        #expect(abs(gap(0.1).gap - 1) < 1e-9 && abs(gap(0.1).first - 20) < 1e-9)
+        #expect(abs(gap(0.5).gap - 5) < 1e-9 && abs(gap(0.5).first - 20) < 1e-9)
+        #expect(abs(gap(0, channel: ch1).gap - 1) < 1e-9)
+        // What is very short keeps half of its length.
+        #expect(gap(0, length: 0.1).first >= 0.5)
     }
 
     @Test("trails are clipped to the roll area")

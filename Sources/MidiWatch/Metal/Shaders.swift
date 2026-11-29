@@ -16,6 +16,7 @@ enum Shaders {
         float2 size;
         float4 color;
         float4 parameters;  // corner radius, glow radius, glow strength, round corners (or the name)
+        float4 bounds;      // of a glow
     };
 
     struct Uniforms {
@@ -46,8 +47,10 @@ enum Shaders {
         float2 side = float2(vertexID & 1 ? 1 : -1, vertexID & 2 ? 1 : -1);
         // Room for the glow, or a pixel for the smooth edge.
         float room = uniforms.part == 2 ? 0 : uniforms.part > 0 ? instance.parameters.y : 1 / uniforms.scale;
+        float2 middle = instance.origin + halfSize;
         float2 point = side * (halfSize + room);
-        float2 place = (instance.origin + halfSize + point) / uniforms.size;
+        if (uniforms.part == 1) point = clamp(middle + point, instance.bounds.xy, instance.bounds.zw) - middle;
+        float2 place = (middle + point) / uniforms.size;
 
         Corner corner;
         corner.position = float4(place.x * 2 - 1, 1 - place.y * 2, 0, 1);

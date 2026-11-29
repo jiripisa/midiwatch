@@ -124,7 +124,7 @@ Why B: many ports at once, precise gates, velocity glow, two views and a clock g
 
 **Picked [U]: direction 1, "Night Signal", with its icon** (the user answered "A"; read as the first direction). References: `docs/design/direction-1-ui.png`, `docs/design/direction-1-icon.png`, colours and the 16-channel palette in `docs/design/README.md`.
 
-- Arrangement: a spacious grid of panels with large ivory keys, glowing trails and arc knobs on charcoal; hidden panels as strips at the bottom.
+- Arrangement: a spacious grid of panels with large ivory keys, trails and arc knobs on charcoal; hidden panels as strips at the bottom. [U] Trails are crisp; only sounding notes have a small glow.
 - [C] Borrowed from direction 3: the large value readout and the full frame around the last moved knob.
 - [C] The images set the mood; this document wins where they differ. Known errors to fix: finished trails must detach from the keys after note off; lit keys and knob angles must match the data; the main-clock choice, keyboard range and section lamps are missing; the clock lamp and transport belong on every panel that receives them.
 - [C] The icon gets a clean-up pass (uneven key shapes at the bottom) and is compiled with `actool` from opaque full-bleed art.

@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import MidiWatchCore
 
 /// One note as a rectangle of the roll.
@@ -6,7 +7,7 @@ public struct TrailRect: Equatable, Sendable {
     public let rect: CGRect
     public let note: UInt8
     public let channel: ChannelKey
-    /// The velocity, never below 0.2 so that a soft note stays visible.
+    /// 0.2 to 1 by the velocity, so that a soft note stays visible.
     public let brightness: Double
     /// The note still sounds: the trail touches the keys and has no end.
     public let isHeld: Bool
@@ -20,6 +21,8 @@ public struct TrailRect: Equatable, Sendable {
 public struct RollLayout: Equatable, Sendable {
     public static let minimumTrailLength: CGFloat = 2
     public static let brightnessFloor = 0.2
+    /// The least between two notes of one key that follow each other.
+    static let noteGap: CGFloat = 1
 
     public let keyboard: KeyboardLayout
     public let size: CGSize
@@ -73,9 +76,13 @@ public struct RollLayout: Equatable, Sendable {
         var slots = [TrailRect?](repeating: nil, count: spans.count)
         var channels: [ChannelKey] = []
         var clusterStart = 0
+        var noteEnd = 0
         while clusterStart < visible.count {
             // Sweep: a span joins the cluster while it starts before the latest end seen so far.
             let note = spans[visible[clusterStart]].note
+            if clusterStart == noteEnd {
+                noteEnd = visible[clusterStart...].firstIndex { spans[$0].note != note } ?? visible.count
+            }
             var reach = min(spans[visible[clusterStart]].end ?? now, now)
             var clusterEnd = clusterStart + 1
             while clusterEnd < visible.count {
@@ -100,7 +107,8 @@ public struct RollLayout: Equatable, Sendable {
                 let index = visible[position]
                 examined += 1
                 let lane = channels.count > 1 ? (channels.firstIndex(of: spans[index].channel) ?? 0) : 0
-                slots[index] = trail(for: spans[index], lane: lane, of: max(channels.count, 1), now: now)
+                let next = spans[index].end.flatMap { firstStart(from: $0, in: visible[position..<noteEnd], spans) }
+                slots[index] = trail(for: spans[index], lane: lane, of: max(channels.count, 1), next: next, now: now)
             }
             clusterStart = clusterEnd
         }
@@ -115,7 +123,18 @@ public struct RollLayout: Equatable, Sendable {
         return result
     }
 
-    private func trail(for span: NoteSpan, lane: Int, of count: Int, now: Double) -> TrailRect? {
+    /// The first start at or after a time, of spans that are ordered by their starts.
+    private func firstStart(from time: Double, in order: ArraySlice<Int>, _ spans: [NoteSpan]) -> Double? {
+        var low = order.startIndex, high = order.endIndex
+        while low < high {
+            let middle = (low + high) / 2
+            if spans[order[middle]].start < time { low = middle + 1 } else { high = middle }
+        }
+        return low < order.endIndex ? spans[order[low]].start : nil
+    }
+
+    /// `next` is when the key is played again.
+    private func trail(for span: NoteSpan, lane: Int, of count: Int, next: Double?, now: Double) -> TrailRect? {
         let extent = orientation == .rising ? size.height : size.width
         let pointsPerSecond = extent / CGFloat(window)
         // Distances from the keys: a held note starts at 0, a finished one has detached by its time since note off.
@@ -124,6 +143,11 @@ public struct RollLayout: Equatable, Sendable {
         guard near < extent else { return nil }
         far = min(max(far, near + Self.minimumTrailLength), extent)
         near = min(near, max(far - Self.minimumTrailLength, 0))
+        if let end = span.end, let next {
+            // Notes that touch would look like one.
+            let missing = Self.noteGap - CGFloat(next - end) * pointsPerSecond
+            near += min(max(missing, 0), (far - near) / 2)
+        }
 
         let key = KeyboardLayout.slice(keyboard.rect(for: span.note), index: lane, of: count, orientation: orientation)
         let rect: CGRect
@@ -134,6 +158,11 @@ public struct RollLayout: Equatable, Sendable {
             rect = CGRect(x: size.width - far, y: key.minY, width: far - near, height: key.height)
         }
         return TrailRect(rect: rect, note: span.note, channel: span.channel,
-                         brightness: min(max(span.velocity, Self.brightnessFloor), 1), isHeld: span.end == nil)
+                         brightness: Self.brightness(velocity: span.velocity), isHeld: span.end == nil)
+    }
+
+    /// Soft notes are further apart from loud ones than the light itself would be.
+    static func brightness(velocity: Double) -> Double {
+        brightnessFloor + (1 - brightnessFloor) * pow(min(max(velocity, 0), 1), 1.5)
     }
 }

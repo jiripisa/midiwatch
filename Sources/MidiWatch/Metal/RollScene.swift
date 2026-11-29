@@ -31,7 +31,7 @@ struct RollInputs: Sendable {
     }
 }
 
-/// One rounded rectangle with a glow, as the shader reads it. In points, origin top left.
+/// One rounded rectangle, or the glow of one, as the shader reads it. In points, origin top left.
 struct RectInstance: Equatable, Sendable {
     let origin: SIMD2<Float>
     let size: SIMD2<Float>
@@ -39,6 +39,8 @@ struct RectInstance: Equatable, Sendable {
     let color: SIMD4<Float>
     /// Corner radius, glow radius, glow strength, and which corners are round; of a name its index in the last.
     let parameters: SIMD4<Float>
+    /// Left, top, right and bottom of where a glow is; not used for a shape.
+    let bounds: SIMD4<Float>
 
     struct Corners: OptionSet {
         let rawValue: Int
@@ -48,20 +50,22 @@ struct RectInstance: Equatable, Sendable {
     }
 
     init(
-        _ rect: CGRect, radius: CGFloat = 0, corners: Corners = .all, color: SIMD4<Float>, glowRadius: Double = 0, glowStrength: Double = 0
+        _ rect: CGRect, radius: CGFloat = 0, corners: Corners = .all, color: SIMD4<Float>, glowRadius: Double = 0, glowStrength: Double = 0,
+        area: CGRect = .zero
     ) {
         origin = SIMD2(Float(rect.minX), Float(rect.minY))
         size = SIMD2(Float(rect.width), Float(rect.height))
         self.color = color
         parameters = SIMD4(Float(radius), Float(glowRadius), Float(glowStrength), Float(corners.rawValue))
+        bounds = SIMD4(Float(area.minX), Float(area.minY), Float(area.maxX), Float(area.maxY))
     }
 
     /// Nil for a rectangle that is empty, null or not finite.
     init?(
         drawable rect: CGRect, radius: CGFloat = 0, corners: Corners = .all, color: SIMD4<Float>, glowRadius: Double = 0,
-        glowStrength: Double = 0
+        glowStrength: Double = 0, area: CGRect = .zero
     ) {
-        self.init(rect, radius: radius, corners: corners, color: color, glowRadius: glowRadius, glowStrength: glowStrength)
+        self.init(rect, radius: radius, corners: corners, color: color, glowRadius: glowRadius, glowStrength: glowStrength, area: area)
         // As the shader gets it.
         guard size.x > 0, size.y > 0, (origin.x + size.x).isFinite, (origin.y + size.y).isFinite else { return nil }
     }
@@ -72,6 +76,12 @@ struct RectInstance: Equatable, Sendable {
         size = SIMD2(Float(rect.width), Float(rect.height))
         self.color = color
         parameters = SIMD4(0, 0, 0, Float(name))
+        bounds = .zero
+    }
+
+    /// Where its glow is.
+    var area: CGRect {
+        CGRect(x: Double(bounds.x), y: Double(bounds.y), width: Double(bounds.z - bounds.x), height: Double(bounds.w - bounds.y))
     }
 
     var rect: CGRect {
@@ -90,6 +100,8 @@ struct RollScene: Equatable, Sendable {
     var dim: Float = 1
 
     var gridLines: [RectInstance] = []
+    /// Of what sounds now.
+    var glow: [RectInstance] = []
     /// Of octaves, in the roll or below the keys.
     var names: [RectInstance] = []
     var trails: [RectInstance] = []
@@ -101,7 +113,7 @@ struct RollScene: Equatable, Sendable {
     var blackKeys: [RectInstance] = []
     var litBlackKeys: [RectInstance] = []
 
-    var layers: [[RectInstance]] { [gridLines, names, trails, whiteKeys, keyNames, litWhiteKeys, blackKeys, litBlackKeys] }
+    var layers: [[RectInstance]] { [gridLines, glow, names, trails, whiteKeys, keyNames, litWhiteKeys, blackKeys, litBlackKeys] }
 
     /// One draw call: a part of what `layers[layer]` shows.
     struct Pass: Equatable, Sendable {
@@ -115,13 +127,11 @@ struct RollScene: Equatable, Sendable {
         let part: Part
     }
 
-    /// In drawing order. All glow lies below all shapes but the grid, so that it changes none of their colours.
+    /// In drawing order. The glow lies below all but the grid, so that it changes none of the colours.
     static let passes = [
-        Pass(layer: 0, part: .shape), Pass(layer: 1, part: .name),
-        Pass(layer: 2, part: .glow), Pass(layer: 5, part: .glow), Pass(layer: 7, part: .glow),
-        Pass(layer: 2, part: .shape),
-        Pass(layer: 3, part: .shape), Pass(layer: 4, part: .name), Pass(layer: 5, part: .shape),
-        Pass(layer: 6, part: .shape), Pass(layer: 7, part: .shape),
+        Pass(layer: 0, part: .shape), Pass(layer: 1, part: .glow), Pass(layer: 2, part: .name), Pass(layer: 3, part: .shape),
+        Pass(layer: 4, part: .shape), Pass(layer: 5, part: .name), Pass(layer: 6, part: .shape),
+        Pass(layer: 7, part: .shape), Pass(layer: 8, part: .shape),
     ]
 
     init(size: CGSize, scale: CGFloat) {
@@ -139,8 +149,15 @@ extension RollScene {
     private static let trailRadius: CGFloat = 2
     /// How much a lit white key has of its channel's colour at least: ivory is bright and pale.
     private static let whiteKeyMix = 0.45
-    /// Beside a trail in its lane.
-    private static let trailMargin: CGFloat = 1
+    /// Between trails of neighbouring lanes: a share of their thickness, at most a point and at least a pixel.
+    /// Thinner lanes have no pixel to spare.
+    private static let trailGap: CGFloat = 0.12
+    private static let maximumTrailGap: CGFloat = 1
+    private static let minimumLaneWithGap: CGFloat = 4
+    /// Of a trail that still sounds.
+    private static let trailGlowRadius: CGFloat = 3
+    private static let trailGlowStrength = 0.25
+    private static let keyGlowStrength = 0.3
     /// Around the light of a black key, so that it stands out from lit white keys beside it.
     private static let blackKeyRim: CGFloat = 1
     private static let lineWidth: CGFloat = 1
@@ -179,17 +196,49 @@ extension RollScene {
                 color: Theme.gridLine.linear * (Float(line.strength) * Self.lineOpacity)
             )
         }
-        trails = layout.trails(spans: spans, now: now).compactMap { trail in
-            let isRising = layout.orientation == .rising
-            let margin = min(Self.trailMargin, (isRising ? trail.rect.width : trail.rect.height) / 10)
-            let rect = trail.rect.insetBy(dx: isRising ? margin : 0, dy: isRising ? 0 : margin)
+        for trail in layout.trails(spans: spans, now: now) {
+            let lane = trail.rect.offsetBy(dx: frame.minX, dy: frame.minY)
+            let (rect, area) = crisp(lane, layout.orientation)
+            let isRising = layout.orientation == .rising, thickness = isRising ? lane.width : lane.height
+            let radius = min(Self.trailRadius, thickness / 4)
             var color = Theme.channel(trail.channel).linear * Float(trail.brightness)
             color.w = 1
-            return RectInstance(
-                drawable: rect.offsetBy(dx: frame.minX, dy: frame.minY), radius: Self.trailRadius, color: color,
-                glowRadius: 3 + 9 * trail.brightness, glowStrength: 0.6 * trail.brightness
-            )
+            guard let shape = RectInstance(drawable: rect, radius: radius, color: color) else { continue }
+            if trail.isHeld {
+                let glowRadius = min(Self.trailGlowRadius, thickness / 2)
+                // Within its lane.
+                let around = area.insetBy(dx: isRising ? 0 : -glowRadius, dy: isRising ? -glowRadius : 0).intersection(frame)
+                if let glow = RectInstance(
+                    drawable: rect, radius: radius, color: color, glowRadius: Double(glowRadius), glowStrength: Self.trailGlowStrength, area: around
+                ), !around.isEmpty { self.glow.append(glow) }
+            }
+            // A black key's lane lies over those of its neighbours.
+            if keyboard.isBlack(trail.note) {
+                let around = area.insetBy(dx: isRising ? 0 : -1 / scale, dy: isRising ? -1 / scale : 0).intersection(frame)
+                if let rim = RectInstance(drawable: around, radius: radius, color: background) { trails.append(rim) }
+            }
+            trails.append(shape)
         }
+    }
+
+    /// The shape of a trail in its part of a lane, without the gap beside it, with its edges on whole pixels so that all
+    /// gaps look the same; and all of that part. Thin ones stay as they are.
+    private func crisp(_ lane: CGRect, _ orientation: RollOrientation) -> (rect: CGRect, area: CGRect) {
+        let isRising = orientation == .rising
+        let from = isRising ? lane.minX : lane.minY, thickness = isRising ? lane.width : lane.height
+        func rect(_ from: CGFloat, _ to: CGFloat) -> CGRect {
+            isRising
+                ? CGRect(x: from, y: lane.minY, width: to - from, height: lane.height)
+                : CGRect(x: lane.minX, y: from, width: lane.width, height: to - from)
+        }
+        guard thickness >= Self.minimumLaneWithGap else {
+            let margin = thickness * Self.trailGap / 2
+            return (rect(from + margin, from + thickness - margin), lane)
+        }
+        let low = snap(from), high = snap(from + thickness)
+        let pixels = max(1, (min(Self.maximumTrailGap, thickness * Self.trailGap) * scale).rounded(.down))
+        let before = (pixels / 2).rounded(.down)
+        return (rect(low + before / scale, high - (pixels - before) / scale), rect(low, high))
     }
 
     private mutating func addKeys(_ inputs: RollInputs, _ keyboard: KeyboardLayout, in frame: CGRect) {
@@ -213,6 +262,7 @@ extension RollScene {
             } else {
                 whiteKeys.append(key)
                 litWhiteKeys += lit
+                glow += lit.compactMap { keyGlow($0, keyboard.orientation) }
             }
         }
     }
@@ -238,9 +288,18 @@ extension RollScene {
                 drawable: isSingle ? rect : snappedStripe(stripe.rect, keyboard.orientation),
                 radius: radius, corners: corners,
                 color: color + (Theme.channel(stripe.channel).linear - color) * Float(mix),
-                glowRadius: Double(RollFrames.glowMargin) * brightness, glowStrength: 0.6 * brightness
+                glowRadius: Double(RollFrames.glowMargin) * brightness, glowStrength: Self.keyGlowStrength * brightness
             )
         }
+    }
+
+    /// The glow of a lit white key, or of a stripe of it, before its front end.
+    private func keyGlow(_ lit: RectInstance, _ orientation: RollOrientation) -> RectInstance? {
+        let radius = Double(lit.parameters.y), rect = lit.rect
+        let area = orientation == .rising
+            ? CGRect(x: rect.minX, y: rect.maxY, width: rect.width, height: radius)
+            : CGRect(x: rect.maxX, y: rect.minY, width: radius, height: rect.height)
+        return RectInstance(drawable: rect, color: lit.color, glowRadius: radius, glowStrength: Double(lit.parameters.z), area: area)
     }
 
     /// Stripes thinner than a pixel stay as they are, so that none of them disappears.

@@ -116,6 +116,37 @@ struct PanelPictures {
         }
     }
 
+    /// 33 notes of three channels within 4 s, in chords of neighbouring semitones; some notes touch, the last ones sound.
+    @Test("dense")
+    func dense() async throws {
+        for range in [KeyRange.automatic, .full88] {
+            for view in RollOrientation.allCases {
+                let rig = rig()
+                let now = mach_absolute_time()
+                var messages: [(word: UInt32, time: UInt64)] = []
+                func play(_ note: UInt32, _ channel: UInt32, _ velocity: UInt32, _ from: Double, _ to: Double?) {
+                    messages.append((0x2090_0000 | channel << 16 | note << 8 | velocity, now - hostTime(from)))
+                    if let to { messages.append((noteOff(note, channel: channel), now - hostTime(to))) }
+                }
+                for (chord, base) in ([48, 55, 60, 64, 67, 50, 57, 62, 65, 60] as [UInt32]).enumerated() {
+                    let from = 4 - 0.4 * Double(chord)
+                    for (index, channel) in ([0, 1, 9] as [UInt32]).enumerated() {
+                        let velocity = UInt32(20 + (chord * 3 + index) * 37 % 108)
+                        play(base + UInt32(index), channel, velocity, from, chord == 9 ? nil : from - [0.15, 0.4, 0.8][(chord + index) % 3])
+                    }
+                }
+                // One key, three times without a pause.
+                for step in 0..<3 { play(72, 0, UInt32(120 - 30 * step), 3 - Double(step), 2 - Double(step) + 0.000001) }
+                try await rig.deliver(messages.sorted { $0.time < $1.time })
+                rig.model.refresh()
+                rig.model.settings[portA][.all].range = range
+                rig.model.settings[portA][.all].view = view
+                for number in [0, 1, 9] as [UInt8] { rig.model.settings[portA][.channel(channel(number))].isHidden = true }
+                try picture(rig, "dense-\(view)-\(range)", width: 474)
+            }
+        }
+    }
+
     /// Wider than any keyboard.
     @Test("a very wide panel")
     func wide() async throws {

@@ -145,7 +145,7 @@ struct RollRendererTests {
         let softest = image[c, 150], soft = image[e, 150], hard = image[g, 150]
         #expect(softest.sum < soft.sum && soft.sum < hard.sum)
         #expect(softest.sum > image[130, 20].sum + 60)
-        #expect(soft.isClose(to: Pixel(linear: Theme.channels[0].linear * 0.3)))
+        #expect(soft.isClose(to: Pixel(linear: Theme.channels[0].linear * Float(0.2 + 0.8 * pow(0.3, 1.5)))))
     }
 
     @Test("a key that does not sound is ivory or black")
@@ -309,21 +309,70 @@ struct RollRendererTests {
         #expect(image[30, 30].isClose(to: Pixel(Theme.accent)))
     }
 
-    @Test("the glow reaches beyond the rectangle, fades, ends at its radius, and is stronger when brighter")
+    @Test("a glow fades, ends at its radius, and stays in its area")
     func glow() {
-        func column(_ velocity: Double) -> [Int] {
-            let image = image([span(64, 15, nil, velocity)])
-            // The trail ends at x 65.4, up from there.
-            return (65..<86).map { image[$0, 190].sum }
+        var scene = scene()
+        scene.glow = [RectInstance(
+            CGRect(x: 40, y: 40, width: 20, height: 20), color: Theme.accent.linear, glowRadius: 12, glowStrength: 0.6,
+            area: CGRect(x: 30, y: 40, width: 60, height: 20)
+        )]
+        let image = offscreen.image(scene), background = Pixel(Theme.background).sum
+        let right = (60..<80).map { image[$0, 50].sum }
+        #expect(right[1] > background + 60 && right[1] > right[4] && right[4] > right[8] && right[14] == background)
+        #expect(image[38, 50].sum > background + 60)
+        // Outside of the area.
+        for (x, y) in [(50, 38), (50, 62), (29, 50)] { #expect(image[x, y].sum == background, "\(x) \(y)") }
+    }
+
+    /// The pixels of a roll that lie in the second lane, but not in the first one.
+    @Test("a note that sounds leaves the lanes of its neighbours as they are", arguments: [(64, 65), (65, 64), (60, 61), (61, 60), (61, 62)], RollOrientation.allCases)
+    func neighbours(notes: (UInt8, UInt8), orientation: RollOrientation) {
+        var compared = 0
+        for range in [RollRange.fixed(48...83), .fixed(KeyboardLayout.full88)] {
+            let size = CGSize(width: 426, height: RollFrames.height(width: 426, orientation: orientation, isRollOpen: true, range: range).rounded(.up))
+            let inputs = inputs { $0.range = range; $0.orientation = orientation; $0.window = 8 }
+            let frames = inputs.frames(size: size), roll = frames.roll!
+            func image(_ spans: [NoteSpan], _ keys: [SoundingKey]) -> Offscreen.Image {
+                var inputs = inputs
+                inputs.keys = keys
+                return offscreen.image(RollScene(inputs, spans: spans, size: size, scale: 2))
+            }
+            let silent = image([], []), sounding = image([span(notes.0, 15, nil)], [MidiWatchTests.sounding(notes.0)])
+            func lane(_ note: UInt8) -> CGRect { frames.keyboard.rect(for: note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY) }
+            let (own, other) = (lane(notes.0), lane(notes.1))
+            let isRising = orientation == .rising
+            let (from, to) = isRising ? (other.minX, other.maxX) : (other.minY, other.maxY)
+            for across in Int((from * 2).rounded(.up))..<Int(to * 2) {
+                let place = (CGFloat(across) + 0.5) / 2
+                // Edges are on whole pixels.
+                guard isRising ? place < own.minX - 0.25 || place > own.maxX + 0.25 : place < own.minY - 0.25 || place > own.maxY + 0.25 else { continue }
+                for along in stride(from: 0, to: Int((isRising ? roll.height : roll.width) * 2) - 2, by: 3) {
+                    let (x, y) = isRising ? (across, Int(roll.minY * 2) + along) : (Int(roll.minX * 2) + 1 + along, across)
+                    #expect(sounding[x, y] == silent[x, y], "\(x) \(y)")
+                    compared += 1
+                }
+            }
         }
-        let background = Pixel(Theme.background).sum
-        let hard = column(1), soft = column(0.3)
-        #expect(hard[1] > background + 60)
-        #expect(hard[1] > hard[4] && hard[4] > hard[8])
-        #expect(abs(hard[20] - background) <= 2)
-        #expect(hard[1] > soft[1] && soft[1] > background + 5)
-        // It reaches further, too.
-        #expect(hard.filter { $0 > background + 5 }.count > soft.filter { $0 > background + 5 }.count)
+        #expect(compared > 0)
+    }
+
+    @Test("a black key's trail is set off from a white one under it, and from a note that touches it")
+    func separated() {
+        let image = image([span(60, 12, nil), span(61, 12, 15), span(61, 15, 19)], scale: 2)
+        // C ends at 31.9, C sharp is from 25.2 to 35.3; up to 4 s ago.
+        let across = (40..<64).map { image[$0, 340].sum }, along = (190..<210).map { image[60, $0].sum }
+        let full = Pixel(Theme.channels[0]).sum
+        #expect(across.contains { $0 < full / 2 } && across.first! > full - 20 && across.last! > full - 20, "\(across)")
+        #expect(along.contains { $0 < full / 2 } && along.first! > full - 20 && along.last! > full - 20, "\(along)")
+    }
+
+    @Test("soft and loud notes are told apart in every colour", arguments: 0..<16)
+    func levels(channel: Int) {
+        let key = ChannelKey(group: 0, channel: UInt8(channel))
+        let image = image([span(60, 12, 18, 20.0 / 127, key), span(62, 12, 18, 64.0 / 127, key), span(64, 12, 18, 127.0 / 127, key)])
+        let soft = image[c, 120], medium = image[41, 120], loud = image[e, 120]
+        #expect(medium.sum > soft.sum + 60 && loud.sum > medium.sum + 60, "\(soft) \(medium) \(loud)")
+        #expect(soft.sum > Pixel(Theme.background).sum + 60)
     }
 
     @Test("the glow of one note leaves the colour of another as it is")
@@ -335,6 +384,19 @@ struct RollRendererTests {
         for x in [52, 58, 64] { #expect(image[x, 290].isClose(to: Pixel(Theme.channels[0])), "\(x)") }
         // The G beside the F does not sound.
         #expect(image[g, 290].isClose(to: Pixel(Theme.whiteKey)))
+    }
+
+    /// Each channel at eight velocities, held and ended.
+    @Test("velocity picture", .enabled(if: Pictures.directory != nil))
+    func velocityPicture() {
+        var inputs = inputs { $0.range = .fixed(KeyboardLayout.full128); $0.window = 10 }
+        inputs.now = 20
+        let spans = (0..<128).map { note in
+            let key = ChannelKey(group: 0, channel: UInt8(note / 8)), velocity = Double(16 * (note % 8) + 15) / 127
+            return NoteSpan(note: UInt8(note), channel: key, velocity: velocity, start: 12, end: note % 2 == 0 ? 19 : nil)
+        }
+        offscreen.image(RollScene(inputs, spans: spans, size: CGSize(width: 1280, height: 330), scale: 2))
+            .writePNG(Pictures.directory!.appending(path: "velocities.png"))
     }
 
     @Test("a sounding key glows below its front edge, an unlit one does not")
@@ -433,7 +495,7 @@ struct RollRendererTests {
         let size = CGSize(width: 1920, height: 1080)
         let builds = (0..<20).map { _ in clock.measure { _ = RollScene(inputs, spans: spans, size: size, scale: 2) } }.sorted()
         let scene = RollScene(inputs, spans: spans, size: size, scale: 2)
-        #expect(scene.trails.count == 5000)
+        #expect(scene.trails.count { $0.color != scene.background } == 5000)
         let texture = offscreen.texture(for: scene)
         for _ in 0..<5 { offscreen.draw(scene, into: texture) }
         var encodes: [Duration] = []

@@ -51,9 +51,9 @@ struct RollSceneTests {
         #expect(scene.background == Theme.background.linear)
         // Whole seconds from 10 to 20: the line of a second is 1 point thick.
         #expect(scene.gridLines.map(\.rect) == (0...10).map { CGRect(x: 0, y: Double($0) * 10 - 0.5, width: 70, height: 1) })
-        // A margin of 1 point at both sides of a trail.
-        #expect(scene.trails.map(\.rect) == [CGRect(x: 1, y: 50, width: 8, height: 50)]
-            + [CGRect(x: 10 - (2.0 / 3 - 0.1) * Self.blackWidth, y: 20, width: 0.8 * Self.blackWidth, height: 20)].map { rect in RectInstance(rect, color: .zero).rect })
+        // A gap of a pixel beside a trail; a black key's has a rim of the background around it.
+        expect(scene.trails, [CGRect(x: 0, y: 50, width: 9, height: 50), CGRect(x: 6, y: 19, width: 6, height: 22), CGRect(x: 6, y: 20, width: 5, height: 20)])
+        #expect(scene.trails[1].color == scene.background)
         // In pixels of 1 point; but the gaps are 8 % of a key.
         expect(scene.whiteKeys, (0..<7).map { CGRect(x: Double($0) * 10, y: 100, width: 9.2, height: 64) })
         expect(scene.blackKeys, [(6, 6), (18, 6), (36, 5), (47, 6), (59, 5)].map { CGRect(x: $0.0, y: 100, width: $0.1, height: 40) })
@@ -64,17 +64,95 @@ struct RollSceneTests {
         #expect(scene.keyNames.isEmpty && scene.names.map(\.parameters.w) == [5])
     }
 
-    @Test("trails have the channel's colour scaled by the velocity, and glow with it")
+    @Test("trails have the channel's colour, darker for softer notes")
     func trailColors() throws {
-        let trails = scene([span(60, 15, nil, 1), span(62, 15, nil, 0.5), span(64, 15, nil, 0)]).trails
+        let trails = scene([span(60, 15, nil, 1), span(62, 15, nil, 0.25), span(64, 15, nil, 0)]).trails
         try #require(trails.count == 3)
         let full = Theme.channels[0].linear
         #expect(trails[0].color == full)
-        #expect(trails[1].color == SIMD4(full.x / 2, full.y / 2, full.z / 2, 1))
-        #expect(trails[2].color == SIMD4(full.x * 0.2, full.y * 0.2, full.z * 0.2, 1))
-        // Glow radius, then strength.
-        #expect(trails[0].parameters.y > trails[1].parameters.y && trails[1].parameters.y > trails[2].parameters.y)
-        #expect(trails[0].parameters.z > trails[1].parameters.z && trails[1].parameters.z > trails[2].parameters.z)
+        // 0.2 and an eighth of the other 0.8.
+        #expect(isClose(trails[1].color, SIMD4(full.x * 0.3, full.y * 0.3, full.z * 0.3, 1)))
+        #expect(isClose(trails[2].color, SIMD4(full.x * 0.2, full.y * 0.2, full.z * 0.2, 1)))
+    }
+
+    // MARK: Glow
+
+    /// All views and sizes of the app: the thinnest lanes are those of the 128 keys left to right, the thickest are of keys 110 points long.
+    private func everyRoom(_ body: (RollInputs, CGSize) -> Void) {
+        for range in [RollRange.automatic(PlayedOctaves(60...60)), .fixed(KeyboardLayout.full88), .fixed(KeyboardLayout.full128)] {
+            for orientation in RollOrientation.allCases {
+                for width in [426.0, 876, 2000] {
+                    let size = CGSize(width: width, height: RollFrames.height(width: width, orientation: orientation, isRollOpen: true, range: range))
+                    body(inputs { $0.orientation = orientation; $0.range = range }, size)
+                }
+            }
+        }
+    }
+
+    @Test("a note that has ended does not glow")
+    func noGlow() {
+        everyRoom { inputs, size in
+            let spans = (48..<84).map { span($0, 12, 19.9, Double($0) / 84) }
+            let scene = RollScene(inputs, spans: spans, size: size, scale: 2)
+            #expect(scene.trails.count >= 36 && scene.glow.isEmpty)
+            #expect(scene.trails.allSatisfy { $0.parameters.y == 0 && $0.parameters.z == 0 })
+        }
+    }
+
+    @Test("a note that sounds has a small glow within its own lane: at most 3 points, half the lane, and a quarter of its light")
+    func heldGlow() {
+        everyRoom { inputs, size in
+            let frames = inputs.frames(size: size), isRising = inputs.orientation == .rising
+            for note in 60...71 as ClosedRange<UInt8> {
+                for channels in [[channel1], [channel1, channel2]] {
+                    let spans = channels.map { NoteSpan(note: note, channel: $0, velocity: 1, start: 15, end: nil) }
+                    let glow = RollScene(inputs, spans: spans, size: size, scale: 2).glow
+                    #expect(glow.count == channels.count)
+                    let lane = frames.keyboard.rect(for: note).offsetBy(dx: frames.keys.minX, dy: frames.keys.minY)
+                    let thickness = Double(isRising ? lane.width : lane.height) / Double(channels.count)
+                    for glow in glow {
+                        #expect(glow.parameters.y > 0 && Double(glow.parameters.y) <= min(3, thickness / 2) + 0.001)
+                        #expect(glow.parameters.z > 0 && glow.parameters.z <= 0.25)
+                        // Edges are on whole pixels.
+                        let (low, high) = isRising ? (glow.area.minX - lane.minX, lane.maxX - glow.area.maxX) : (glow.area.minY - lane.minY, lane.maxY - glow.area.maxY)
+                        #expect(low >= -0.26 && high >= -0.26, "\(glow.area) of \(lane)")
+                    }
+                }
+            }
+        }
+    }
+
+    @Test("a sounding key glows only outside the keyboard, at its front end, and not beside its lane")
+    func keyGlow() {
+        everyRoom { inputs, size in
+            let frames = inputs.frames(size: size), isRising = inputs.orientation == .rising
+            var inputs = inputs
+            inputs.keys = (60...71).map { sounding($0) }
+            let glow = RollScene(inputs, spans: [], size: size, scale: 2).glow
+            #expect(glow.count == 7, "black keys end on white ones")
+            for glow in glow {
+                #expect(!frames.keys.insetBy(dx: 0.3, dy: 0.3).intersects(glow.area))
+                #expect(glow.parameters.z > 0 && glow.parameters.z <= 0.3 && Double(glow.parameters.y) <= Double(RollFrames.glowMargin))
+                #expect(Double(isRising ? glow.area.width : glow.area.height) <= Double(frames.keyboard.keyWidth) + 0.5)
+            }
+        }
+    }
+
+    @Test("between trails of neighbouring lanes that are at least 4 points thick there is a gap", arguments: [1.0, 2.0])
+    func laneGaps(scale: Double) {
+        everyRoom { inputs, size in
+            let keyboard = inputs.frames(size: size).keyboard, isRising = inputs.orientation == .rising
+            guard keyboard.keyWidth >= 4 else { return }
+            let whites = keyboard.noteRange.filter { !keyboard.isBlack($0) }
+            let scene = RollScene(inputs, spans: whites.map { span($0, 15, 18) }, size: size, scale: scale)
+            let lanes = scene.trails.map { isRising ? ($0.rect.minX, $0.rect.maxX) : ($0.rect.minY, $0.rect.maxY) }.sorted { $0.0 < $1.0 }
+            for (lane, next) in zip(lanes, lanes.dropFirst()) {
+                let gap = next.0 - lane.1
+                #expect(gap >= 1 / scale - 0.001 && gap <= 1.001, "\(gap) at \(keyboard.keyWidth)")
+                // Crisp.
+                #expect(abs(lane.0 * scale - (lane.0 * scale).rounded()) < 0.01 && abs(lane.1 * scale - (lane.1 * scale).rounded()) < 0.01)
+            }
+        }
     }
 
     @Test("a sounding key is its colour mixed with the channel's by the brightness, white ones at least by 0.45, black ones by 0.2")
@@ -166,7 +244,7 @@ struct RollSceneTests {
             inputs { $0.orientation = .leftToRight; $0.keys = [sounding(60)] }, spans: [span(60, 15, nil)],
             size: CGSize(width: Self.keyLength + 100, height: 70), scale: 1
         )
-        expect(scene.trails, [CGRect(x: Self.keyLength + 50, y: 61, width: 50, height: 8)])
+        expect(scene.trails, [CGRect(x: Self.keyLength + 50, y: 60, width: 50, height: 9)])
         #expect(scene.gridLines.first.map { abs($0.rect.minX - Self.keyLength + 0.5) < 0.001 && $0.rect.height == 70 } == true)
         #expect(scene.gridLines.last.map { abs($0.rect.maxX - Self.keyLength - 100.5) < 0.001 } == true)
         expect(scene.litWhiteKeys, [CGRect(x: 0, y: 60, width: 64, height: 9.2)])
@@ -186,7 +264,7 @@ struct RollSceneTests {
         let spans = [span(60, 5, 9), span(62, 15, 19)]
         let back = scene(spans) { $0.scrollBack = 8 }, then = scene(spans) { $0.now = 12 }
         #expect(back.trails == then.trails && back.gridLines == then.gridLines)
-        #expect(back.trails.map(\.rect) == [CGRect(x: 1, y: 30, width: 8, height: 40)])
+        #expect(back.trails.map(\.rect) == [CGRect(x: 0, y: 30, width: 9, height: 40)])
         #expect(scene(spans) { $0.scrollBack = -5 } == scene(spans))
     }
 
@@ -199,7 +277,7 @@ struct RollSceneTests {
         let now = RollScene(inputs { $0.source = source }, size: size, scale: 1)
         #expect(now.trails.isEmpty)
         let back = RollScene(inputs { $0.source = source; $0.scrollBack = 8 }, size: size, scale: 1)
-        #expect(back.trails.map(\.rect) == [CGRect(x: 1, y: 30, width: 8, height: 40)])
+        #expect(back.trails.map(\.rect) == [CGRect(x: 0, y: 30, width: 9, height: 40)])
     }
 
     @Test("keys outside the range are not lit")
@@ -271,9 +349,9 @@ struct RollSceneTests {
     func nameLayers() throws {
         let order = RollScene.passes.map { [$0.layer, Int($0.part.rawValue)] }
         func place(_ layer: Int, _ part: RollScene.Pass.Part = .shape) throws -> Int { try #require(order.firstIndex(of: [layer, Int(part.rawValue)])) }
-        // As in `layers`: names 1, trails 2, white keys 3, names on them 4, lit 5, black 6.
-        #expect(try place(1, .name) < place(2, .glow) && place(1, .name) < place(2))
-        #expect(try place(3) < place(4, .name) && place(4, .name) < place(5) && place(5) < place(6))
+        // As in `layers`: glow 1, names 2, trails 3, white keys 4, names on them 5, lit 6, black 7.
+        #expect(try place(1, .glow) < place(2, .name) && place(2, .name) < place(3))
+        #expect(try place(4) < place(5, .name) && place(5, .name) < place(6) && place(6) < place(7))
         let wide = RollScene(
             inputs { $0.range = .automatic(PlayedOctaves(60...60)) }, spans: [], size: CGSize(width: 426, height: 325), scale: 2
         )
