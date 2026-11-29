@@ -31,6 +31,14 @@ struct VirtualSourcesTests {
         #expect(Set(controller.keys) == [.notes, .controllers, .pitchBend, .aftertouch])
     }
 
+    @Test("Ports that are selected, and absent when monitoring starts, are taken in from their first message on",
+          .timeLimit(.minutes(2)))
+    func absentAtStart() async throws {
+        let run = try await Run("scenario", "4", startsFirst: true)
+        #expect(await waitUntil(timeout: .seconds(20)) { !run.isRunning })
+        try run.checkAllArrived()
+    }
+
     @Test("Ctrl-C releases the notes and takes the sources away", .timeLimit(.minutes(2)))
     func interrupt() async throws {
         let run = try await Run("scenario", "60")
@@ -49,8 +57,47 @@ struct VirtualSourcesTests {
     }
 }
 
+/// The numbered messages of the script's `load`, computed only: it makes no source and needs no CoreMIDI.
+@Suite("Load messages")
+struct LoadMessagesTests {
+
+    @Test("300,000 messages of a source, 5 minutes, are valid channel messages and leave no note on", .timeLimit(.minutes(1)))
+    func longLoad() throws {
+        let count = 300_000
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/usr/bin/swift")
+        process.arguments = [Run.script, "load-words", String(count)]
+        process.standardOutput = output
+        try process.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+        try #require(process.terminationStatus == 0)
+        let lines = text.split(separator: "\n").map { $0.split(separator: " ").compactMap { UInt32($0, radix: 16) } }
+        try #require(lines.count == count && lines.allSatisfy { $0.count == 3 })
+
+        var states = [PortState(), PortState()]
+        var invalid = 0, undecoded = 0
+        for (n, words) in lines.enumerated() {
+            // Message type 2 or 4, group 1, the status of its place in the four, and data bytes of 7 bits.
+            let status: UInt32 = [0x9, 0x8, 0xB, 0xE][n % 4]
+            if words[0] >> 20 != 0x200 | status || words[0] & 0x8080 != 0 { invalid += 1 }
+            if words[1] >> 20 != 0x400 | status || words[1] & 0x8080 != 0 { invalid += 1 }
+            for (index, packet) in [FakeSource.packet([words[0]]), FakeSource.packet([words[1], words[2]])].enumerated() {
+                if UMPDecoder.decode(packet)?.channel == nil { undecoded += 1 }
+                states[index].apply(packet, seconds: Double(n) / 1_000)
+            }
+        }
+        #expect(invalid == 0)
+        #expect(undecoded == 0)
+        for state in states { #expect(state.notes.sounding().count == 0) }
+    }
+}
+
 /// The script, running, and an engine that monitors its sources from their first message on.
 private final class Run {
+
+    static let script = URL(filePath: #filePath).deletingLastPathComponent()
+        .appending(path: "../../scripts/virtual-sources.swift").standardizedFileURL.path()
 
     let engine = MonitorEngine(capture: MIDICapture {})
     let ports: [PortID]
@@ -58,10 +105,16 @@ private final class Run {
     private let process = Process()
     private let output = Pipe()
 
-    init(_ arguments: String...) async throws {
-        let script = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../scripts/virtual-sources.swift")
+    /// `startsFirst`: the engine runs before there are any sources; they have the same IDs each time.
+    init(_ arguments: String..., startsFirst: Bool = false) async throws {
+        let fixed = (1...4).map { PortID(rawValue: 716_000_000 + $0) }
+        if startsFirst {
+            try #require(Set(MIDISources.all().map(\.id)).isDisjoint(with: fixed))
+            engine.setSelection(Set(fixed))
+            engine.start()
+        }
         process.executableURL = URL(filePath: "/usr/bin/swift")
-        process.arguments = [script.standardizedFileURL.path()] + arguments
+        process.arguments = [Self.script] + arguments
         process.standardOutput = output
         try process.run()
         let names = ["Virtual Sequencer", "Virtual Arpeggiator", "Virtual Synthesizer", "Virtual Controller"]
@@ -73,6 +126,10 @@ private final class Run {
         }
         ports = names.compactMap { name in found.first { $0.portName == name }?.id }
         try #require(areThere)
+        if startsFirst {
+            try #require(ports == fixed)
+            return
+        }
         engine.setSelection(Set(ports))
         engine.start()
     }

@@ -68,12 +68,15 @@ let signals = [SIGINT, SIGTERM, SIGHUP].map { number in
 
 // MARK: - Sources
 
-let client = {
-    var client = MIDIClientRef()
-    let status = MIDIClientCreateWithBlock("MidiWatch virtual sources" as CFString, &client, nil)
-    guard status == noErr else { fatalError("no MIDI client: \(status)") }
-    return client
-}()
+enum MIDI {
+    /// Made with the first source.
+    static let client = {
+        var client = MIDIClientRef()
+        let status = MIDIClientCreateWithBlock("MidiWatch virtual sources" as CFString, &client, nil)
+        guard status == noErr else { fatalError("no MIDI client: \(status)") }
+        return client
+    }()
+}
 
 /// Used by one thread at a time.
 final class Source: @unchecked Sendable {
@@ -90,7 +93,7 @@ final class Source: @unchecked Sendable {
         self.name = name
         self.isMIDI2 = isMIDI2
         var endpoint = MIDIEndpointRef()
-        let status = MIDISourceCreateWithProtocol(client, name as CFString, isMIDI2 ? ._2_0 : ._1_0, &endpoint)
+        let status = MIDISourceCreateWithProtocol(MIDI.client, name as CFString, isMIDI2 ? ._2_0 : ._1_0, &endpoint)
         guard status == noErr else { fatalError("no virtual source: \(status)") }
         self.endpoint = endpoint
         if MIDIObjectSetIntegerProperty(endpoint, kMIDIPropertyUniqueID, Int32(716_000_000 + number)) != noErr {
@@ -292,14 +295,15 @@ struct SplitMix: RandomNumberGenerator {
 
 // MARK: - The load
 
-/// One of `LoadRun`'s messages in MonitorEngineLoadTests.swift, which carries the number `n`.
+/// One of `LoadRun`'s messages in MonitorEngineLoadTests.swift, which carries the number `n`. From
+/// 262,144 on the MIDI 1.0 numbers begin again, as 14 bits and a channel hold no more.
 func loadMessage(_ n: Int, isMIDI2: Bool) -> Message {
     let status: UInt32 = [0x90, 0x80, 0xB0, 0xE0][n % 4]
     if isMIDI2 {
         let data: UInt32 = n % 4 < 2 ? UInt32(n) << 16 : UInt32(n)
         return [[0x4000_0000 | status << 16 | (n % 4 == 3 ? 0 : 0x4A00), data]]
     }
-    return [[0x2000_0000 | (status | UInt32(n >> 14)) << 16 | UInt32(n >> 7 & 0x7F) << 8 | UInt32(n & 0x7F)]]
+    return [[0x2000_0000 | (status | UInt32(n >> 14 & 0xF)) << 16 | UInt32(n >> 7 & 0x7F) << 8 | UInt32(n & 0x7F)]]
 }
 
 func sendLoad(_ source: Source, isMIDI2: Bool, seconds: Int, hasBurst: Bool, from start: UInt64) {
@@ -317,6 +321,7 @@ func sendLoad(_ source: Source, isMIDI2: Bool, seconds: Int, hasBurst: Bool, fro
         source.send(loadMessage(n, isMIDI2: isMIDI2))
         n += 1
     }
+    source.releaseNotes()
 }
 
 // MARK: - Running
@@ -348,6 +353,16 @@ func onTimeThread(_ body: @escaping @Sendable () -> Void) -> DispatchSemaphore {
 }
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+// For a test: prints the first messages of `load` as words, MIDI 1.0 then 2.0, and makes no source.
+if arguments.count == 2, arguments[0] == "load-words", let count = Int(arguments[1]), count > 0 {
+    var lines = ""
+    for n in 0..<count {
+        let words = [false, true].flatMap { loadMessage(n, isMIDI2: $0).flatMap { $0 } }
+        lines += words.map { String($0, radix: 16) }.joined(separator: " ") + "\n"
+    }
+    print(lines, terminator: "")
+    exit(0)
+}
 let mode = ["scenario", "dense", "load"].contains(arguments.first) ? arguments.removeFirst() : "scenario"
 let secondsText = arguments.isEmpty ? "60" : arguments.removeFirst()
 guard let seconds = Int(secondsText), (1...3_600).contains(seconds), arguments.isEmpty else {

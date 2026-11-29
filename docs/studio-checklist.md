@@ -18,8 +18,9 @@ a finding. Start monitoring with the Start button; it never starts by itself.
 
 5. Play a Hapax pattern with notes on several channels. *See:* a panel appears with its first note;
    keys and trails in a colour for each channel, All with all of them, velocities as brightness. [ ]
-6. Start, stop and continue the Hapax clock at a tempo you know. *See:* the tempo within 0.1 BPM, the
-   lamp on the beat, the play and stop symbols. Open two rolls. *See:* both grids agree. [ ]
+6. Start, stop and continue the Hapax clock at a tempo you know. *See:* about the tempo you
+   set, within a few tenths (it may flicker in the last digit), the lamp on the beat, the play and
+   stop symbols. Open two rolls. *See:* both grids agree. [ ]
 7. Play the MIDI Cake. *See:* the same notes and gates as on the device, on its own panel. [ ]
 8. With the TEO-5 sending CC, turn its filter. *See:* a "CC" knob with the number in the TEO-5's
    manual moves with the hardware knob, and ends on the same value. [ ]
@@ -45,11 +46,12 @@ a finding. Start monitoring with the Start button; it never starts by itself.
 16. Quit other MIDI applications, then run `killall MIDIServer` in Terminal (the system starts it
     again). *See:* as in step 14; no crash. If nothing comes back after 30 s, write it down and quit
     and open MidiWatch. [ ]
-17. Known limit, only to see it: rename a device in Audio MIDI Setup (and rename it back). If macOS
-    gives its port a new ID and another name, it counts as a new port: select it again. [ ]
-18. Known limit, only to see it, if a device of yours can be switched between MIDI 1.0 and 2.0:
-    switch it while it plays. Messages of the moment of the change are dropped by CoreMIDI; the rest
-    goes on, after an "Interruption" line. [ ]
+17. Unplug a USB controller and plug it into another USB port. *See:* the same panel goes on with its
+    name and settings. Known limit: if macOS lists it under a changed device name with a new ID, it
+    is a new port and must be selected again. [ ]
+18. Known limit, only to see it, if a device of yours can be switched between MIDI 1.0 and 2.0 (skip
+    it if that is a stored setting you do not want to change): switch it while it plays. Messages of
+    the moment of the change are dropped by CoreMIDI; the rest goes on, after an "Interruption". [ ]
 
 **Long run and the Mac**
 
@@ -57,12 +59,14 @@ a finding. Start monitoring with the Start button; it never starts by itself.
     then put the Mac to sleep for a minute and wake it. *See:* monitoring goes on after each; after
     the Mac's sleep the devices' ports come back by themselves, perhaps with an "Interruption". [ ]
 20. App Nap. The counters are compared with the virtual sources, so this needs the Xcode command
-    line tools and `scripts/virtual-sources.swift` of the repository. In a Terminal window:
-    `MIDIWATCH_FRAME_LOG=~/Desktop/midiwatch-log /Applications/MidiWatch.app/Contents/MacOS/MidiWatch`
-    In another: `swift virtual-sources.swift scenario 3600`. Select the four "Virtual" ports, start,
-    then hide the window (Cmd-H) until the script has printed its numbers (an hour). Show MidiWatch
-    again and quit it. *See:* for each port, `summary.txt` in that folder has, under "in the log" plus
-    "left it", as many messages as the script printed without its clock, and "0 lost". [ ]
+    line tools and `scripts/virtual-sources.swift` of the repository. Quit MidiWatch, then in Terminal:
+    `open --env MIDIWATCH_FRAME_LOG="$HOME/midiwatch-log" /Applications/MidiWatch.app`
+    Run `swift virtual-sources.swift scenario 20` once, select the four "Virtual" ports while it runs,
+    and let it end; they stay selected. Now press Start, and run
+    `swift virtual-sources.swift scenario 3600`. Hide MidiWatch (Cmd-H) until the script has printed
+    its numbers (an hour). Show MidiWatch again and quit it. *See:* for each of the four ports,
+    `midiwatch-log/summary.txt` in your home folder has, "in the log" plus "left it", as many messages
+    as the script printed without its clock, and "0 lost". [ ]
 21. VoiceOver (Cmd-F5): move into a panel. *See:* it reads the port's name, its state, the
     sections, the controls and the knobs' values in words. Turn VoiceOver off again. [ ]
 22. Quit MidiWatch and open it again. *See:* your selection and names are there, and monitoring is
