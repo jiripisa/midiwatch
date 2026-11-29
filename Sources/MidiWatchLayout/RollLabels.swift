@@ -58,22 +58,22 @@ public enum RollLabels {
         }
     }
 
-    /// The beat numbers of grid lines, `frame` being where the roll lies: all of them, only the bars
-    /// where the beats are too close, or none where the bars are. Lines in seconds have no number.
+    /// The beat numbers of grid lines, `frame` being where the roll lies. Of two that are too close one
+    /// is left out: the beat of a bar and a beat, the earlier of two bars or two beats. Lines in seconds
+    /// have no number.
     public static func beats(_ lines: [GridLine], _ layout: RollLayout, now: Double, in frame: CGRect) -> [RollLabel] {
         let beats = lines.compactMap { line in line.beat.map { (number: $0, offset: layout.offset(of: line.time, now: now)) } }
-        let bars = beats.filter { $0.number == 1 }
-        guard let shown = [beats, bars].first(where: { hasRoom($0.map(\.offset)) }) else { return [] }
-        return shown.map { beat in
+        var shown: [(number: Int, offset: CGFloat)] = []
+        for beat in beats.reversed().filter({ $0.number == 1 }) + beats.reversed().filter({ $0.number != 1 })
+        where shown.allSatisfy({ abs($0.offset - beat.offset) >= minimumSpacing }) {
+            shown.append(beat)
+        }
+        return shown.sorted { $0.offset < $1.offset }.map { beat in
             let position = switch layout.orientation {
             case .rising: CGPoint(x: frame.minX + beatInset, y: frame.minY + beat.offset)
             case .leftToRight: CGPoint(x: frame.minX + beat.offset, y: frame.minY + beatInsetSideways)
             }
             return RollLabel(text: "\(beat.number)", position: position)
         }
-    }
-
-    private static func hasRoom(_ offsets: [CGFloat]) -> Bool {
-        zip(offsets, offsets.dropFirst()).allSatisfy { $1 - $0 >= minimumSpacing }
     }
 }

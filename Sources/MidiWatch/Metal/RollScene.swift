@@ -6,6 +6,7 @@ import MidiWatchLayout
 struct RollInputs: Sendable {
     /// Nil when there is no roll to draw.
     var source: RollSource?
+    /// The keys that are lit. They belong to `now`, so the caller empties them while `scrollBack` is over 0.
     var keys: [SoundingKey] = []
     var isRollOpen = false
     var orientation = RollOrientation.rising
@@ -46,6 +47,13 @@ struct RectInstance: Equatable, Sendable {
         size = SIMD2(Float(rect.width), Float(rect.height))
         self.color = color
         parameters = SIMD4(Float(radius), Float(glowRadius), Float(glowStrength), 0)
+    }
+
+    /// Nil for a rectangle that is empty, null or not finite.
+    init?(drawable rect: CGRect, radius: CGFloat = 0, color: SIMD4<Float>, glowRadius: Double = 0, glowStrength: Double = 0) {
+        self.init(rect, radius: radius, color: color, glowRadius: glowRadius, glowStrength: glowStrength)
+        // As the shader gets it.
+        guard size.x > 0, size.y > 0, (origin.x + size.x).isFinite, (origin.y + size.y).isFinite else { return nil }
     }
 
     var rect: CGRect {
@@ -108,6 +116,8 @@ extension RollScene {
     private static let trailRadius: CGFloat = 2
     /// Between two white keys.
     private static let keyGap: CGFloat = 1
+    /// How much a lit white key has of its channel's colour at least: ivory is bright and pale.
+    private static let whiteKeyMix = 0.45
     /// Beside a trail in its lane.
     private static let trailMargin: CGFloat = 1
     /// Around the light of a black key, so that it stands out from lit white keys beside it.
@@ -136,25 +146,25 @@ extension RollScene {
         guard frame.width > 0, frame.height > 0 else { return }
         let now = inputs.shownNow
         let layout = RollLayout(range: inputs.keyRange, size: frame.size, orientation: inputs.orientation, window: inputs.window)
-        gridLines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: now).map { line in
+        gridLines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: now).compactMap { line in
             let offset = layout.offset(of: line.time, now: now) - Self.lineWidth / 2
             let rect = switch inputs.orientation {
             case .rising: CGRect(x: 0, y: offset, width: frame.width, height: Self.lineWidth)
             case .leftToRight: CGRect(x: offset, y: 0, width: Self.lineWidth, height: frame.height)
             }
             return RectInstance(
-                rect.offsetBy(dx: frame.minX, dy: frame.minY),
+                drawable: rect.offsetBy(dx: frame.minX, dy: frame.minY),
                 color: Theme.gridLine.linear * (Float(line.strength) * Self.lineOpacity)
             )
         }
-        trails = layout.trails(spans: spans, now: now).map { trail in
+        trails = layout.trails(spans: spans, now: now).compactMap { trail in
             let isRising = inputs.orientation == .rising
             let margin = min(Self.trailMargin, (isRising ? trail.rect.width : trail.rect.height) / 10)
             let rect = trail.rect.insetBy(dx: isRising ? margin : 0, dy: isRising ? 0 : margin)
             var color = Theme.channel(trail.channel).linear * Float(trail.brightness)
             color.w = 1
             return RectInstance(
-                rect.offsetBy(dx: frame.minX, dy: frame.minY), radius: Self.trailRadius, color: color,
+                drawable: rect.offsetBy(dx: frame.minX, dy: frame.minY), radius: Self.trailRadius, color: color,
                 glowRadius: 3 + 9 * trail.brightness, glowStrength: 0.6 * trail.brightness
             )
         }
@@ -169,10 +179,11 @@ extension RollScene {
             let rect = keyRect(keyboard.rect(for: note), isBlack, inputs.orientation, in: frame)
             let radius = isBlack ? Self.blackKeyRadius : Self.whiteKeyRadius
             let color = (isBlack ? Theme.blackKey : Theme.whiteKey).linear
-            let key = RectInstance(rect, radius: radius, color: color)
+            // Of very narrow keys some have no pixel.
+            guard let key = RectInstance(drawable: rect, radius: radius, color: color) else { continue }
             let rim = isBlack ? min(Self.blackKeyRim, rect.width / 6, rect.height / 6) : 0
             let lit = litKeys(
-                sounding[note] ?? [], note, keyboard, rect.insetBy(dx: rim, dy: rim), radius - rim, color, in: frame
+                sounding[note] ?? [], isBlack: isBlack, keyboard, rect.insetBy(dx: rim, dy: rim), radius - rim, color
             )
             if isBlack {
                 blackKeys.append(key)
@@ -186,22 +197,33 @@ extension RollScene {
 
     /// `rect`, the part of the key that is lit, or a stripe of it for each channel.
     private func litKeys(
-        _ keys: [SoundingKey], _ note: UInt8, _ keyboard: KeyboardLayout, _ rect: CGRect, _ radius: CGFloat,
-        _ color: SIMD4<Float>, in frame: CGRect
+        _ keys: [SoundingKey], isBlack: Bool, _ keyboard: KeyboardLayout, _ rect: CGRect, _ radius: CGFloat,
+        _ color: SIMD4<Float>
     ) -> [RectInstance] {
         guard !keys.isEmpty else { return [] }
         let brightness = Dictionary(keys.map { ($0.channel, $0.brightness) }, uniquingKeysWith: max)
-        let stripes = keyboard.stripes(for: note, channels: keys.map(\.channel))
-        return stripes.map { stripe in
+        let isSingle = brightness.count == 1
+        return keyboard.stripes(of: rect, channels: keys.map(\.channel)).compactMap { stripe in
+            let given = min(max(brightness[stripe.channel] ?? 0, 0), 1)
             // A key that sounds never looks as if it did not, like the trails.
-            let brightness = min(max(brightness[stripe.channel] ?? 0, RollLayout.brightnessFloor), 1)
+            let brightness = max(given, RollLayout.brightnessFloor)
+            let mix = isBlack ? brightness : Self.whiteKeyMix + (1 - Self.whiteKeyMix) * given
             return RectInstance(
-                stripes.count == 1 ? rect : snapped(stripe.rect, in: frame).intersection(rect),
-                radius: stripes.count == 1 ? radius : 0,
-                color: color + (Theme.channel(stripe.channel).linear - color) * Float(brightness),
+                drawable: isSingle ? rect : snappedStripe(stripe.rect, keyboard.orientation),
+                radius: isSingle ? radius : 0,
+                color: color + (Theme.channel(stripe.channel).linear - color) * Float(mix),
                 glowRadius: Double(RollFrames.glowMargin) * brightness, glowStrength: 0.6 * brightness
             )
         }
+    }
+
+    /// Stripes thinner than a pixel stay as they are, so that none of them disappears.
+    private func snappedStripe(_ rect: CGRect, _ orientation: RollOrientation) -> CGRect {
+        let width = orientation == .rising ? rect.width : rect.height
+        guard width * scale >= 1 else { return rect }
+        return orientation == .rising
+            ? CGRect(x: snap(rect.minX), y: rect.minY, width: snap(rect.maxX) - snap(rect.minX), height: rect.height)
+            : CGRect(x: rect.minX, y: snap(rect.minY), width: rect.width, height: snap(rect.maxY) - snap(rect.minY))
     }
 
     private func keyRect(_ rect: CGRect, _ isBlack: Bool, _ orientation: RollOrientation, in frame: CGRect) -> CGRect {
@@ -216,9 +238,11 @@ extension RollScene {
         return rect
     }
 
+    /// To a whole pixel.
+    private func snap(_ edge: CGFloat) -> CGFloat { (edge * scale).rounded() / scale }
+
     /// Moved to its place, with its edges on whole pixels, so that all gaps look the same.
     private func snapped(_ rect: CGRect, in frame: CGRect) -> CGRect {
-        func snap(_ edge: CGFloat) -> CGFloat { (edge * scale).rounded() / scale }
         let x = snap(rect.minX + frame.minX), y = snap(rect.minY + frame.minY)
         return CGRect(x: x, y: y, width: snap(rect.maxX + frame.minX) - x, height: snap(rect.maxY + frame.minY) - y)
     }

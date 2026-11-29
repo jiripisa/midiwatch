@@ -1,6 +1,7 @@
 import AppKit
 import MidiWatchCore
 import Observation
+import Synchronization
 import Testing
 @testable import MidiWatch
 
@@ -155,17 +156,20 @@ struct RollViewTests {
 
     @Test("without a Metal device there is a message, also in a window")
     func noDevice() {
-        let view = RollNSView(inputs: { RollInputs() }, device: nil)
-        #expect(message(view) == RollNSView.unavailableMessage)
+        let view = RollNSView(inputs: { RollInputs() }, renderer: Result { try RollRenderer(device: nil) })
+        #expect(message(view) == RollNSView.noDeviceMessage)
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [], backing: .buffered, defer: true)
         window.contentView = view
         #expect(!view.isDrawing)
         window.contentView = nil
     }
 
-    @Test("with a shader that does not compile there is the same message")
+    @Test("with a shader that does not compile there is another message", .enabled(if: Offscreen.device != nil))
     func badShader() {
-        #expect(message(RollNSView(inputs: { RollInputs() }, shaders: "no shader")) == RollNSView.unavailableMessage)
+        let renderer = Result { try RollRenderer(device: Offscreen.device, source: "no shader", pipelines: RollPipelines { _ in }) }
+        #expect(message(RollNSView(inputs: { RollInputs() }, renderer: renderer)) == RollNSView.pipelineMessage)
+        #expect(RollNSView.pipelineMessage != RollNSView.noDeviceMessage)
+        #expect(!RollNSView.pipelineMessage.contains("not available"))
     }
 
     @Test("the layer is sRGB, and as large as the view in pixels", .enabled(if: Offscreen.device != nil))
@@ -210,6 +214,66 @@ struct RollViewTests {
         window.contentView = nil
     }
 
+    /// A view in a window that is not shown, and what it draws into.
+    private func view(_ source: Source, nextTarget: @escaping @Sendable () -> FrameTarget?) -> (RollNSView, NSWindow) {
+        let view = RollNSView(inputs: { source.inputs() }, nextTarget: nextTarget)
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: [], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = view
+        return (view, window)
+    }
+
+    @Test("with no drawable to be had, the main thread does not wait; frames are dropped, then come again", .enabled(if: Offscreen.device != nil))
+    func blockedDrawables() async {
+        let source = Source()
+        let mayGo = DispatchSemaphore(value: 0), asked = Mutex(0)
+        let (view, window) = view(source) {
+            asked.withLock { $0 += 1 }
+            // Fails the test instead of hanging where the main thread does wait.
+            _ = mayGo.wait(timeout: .now() + 2)
+            return nil
+        }
+        let start = ContinuousClock.now
+        for _ in 0..<10 {
+            source.now += 1
+            view.drawFrame()
+        }
+        #expect(ContinuousClock.now - start < .seconds(1))
+        #expect(view.drawnFrames == 2, "the third to the tenth are dropped")
+        // Both fail: the slots are free again.
+        mayGo.signal()
+        mayGo.signal()
+        #expect(await eventually { view.framesInFlight == 0 })
+        source.now += 1
+        view.drawFrame()
+        #expect(view.drawnFrames == 3)
+        mayGo.signal()
+        #expect(await eventually { view.framesInFlight == 0 })
+        #expect(asked.withLock { $0 } == 3)
+        window.contentView = nil
+    }
+
+    @Test("a frame that failed is drawn again, though nothing changed", .enabled(if: Offscreen.device != nil))
+    func failedFrame() async {
+        let source = Source()
+        source.isLive = false
+        let (view, window) = view(source) { nil }
+        view.drawFrame()
+        #expect(await eventually { view.framesInFlight == 0 && view.failedFrames == 1 })
+        view.drawFrame()
+        #expect(view.drawnFrames == 2)
+        #expect(await eventually { view.framesInFlight == 0 })
+        window.contentView = nil
+    }
+
+    private func eventually(_ condition: () -> Bool) async -> Bool {
+        for _ in 0..<500 {
+            if condition() { return true }
+            try? await Task.sleep(for: .milliseconds(4))
+        }
+        return false
+    }
+
     @Test("a removed view is freed", .enabled(if: Offscreen.device != nil))
     func freed() {
         weak var weakView: RollNSView?
@@ -224,46 +288,77 @@ struct RollViewTests {
         #expect(weakView == nil)
     }
 
-    /// Shows a window for some seconds, so only when asked for.
-    @Test("in a window", .enabled(if: ProcessInfo.processInfo.environment["MIDIWATCH_WINDOW"] != nil))
-    func window() async throws {
+    /// Shows windows for some seconds, so only when asked for. The screen must be on and unlocked.
+    @Test("in a window", .enabled(if: ProcessInfo.processInfo.environment["MIDIWATCH_WINDOW"] == "1"))
+    func window() throws {
         NSApplication.shared.setActivationPolicy(.accessory)
+        NSApplication.shared.finishLaunching()
         let source = Source()
         let view = RollNSView(inputs: { source.inputs() })
-        let window = NSWindow(contentRect: CGRect(x: 40, y: 40, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        func makeWindow(_ rect: CGRect) -> NSWindow {
+            let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.level = .floating
+            return window
+        }
+        let window = makeWindow(CGRect(x: 60, y: 60, width: 300, height: 200))
         window.contentView = view
-        window.orderFrontRegardless()
-        func run(_ seconds: Double, moving: Bool = true) {
-            let end = Date(timeIntervalSinceNow: seconds)
+        let cover = makeWindow(CGRect(x: 40, y: 40, width: 360, height: 260))
+        cover.isOpaque = true
+        cover.backgroundColor = .black
+        defer {
+            window.contentView = nil
+            window.orderOut(nil)
+            cover.orderOut(nil)
+        }
+        /// Runs the app and returns how many frames were drawn.
+        func run(_ seconds: Double, moving: Bool = true) -> Int {
+            let before = view.drawnFrames, end = Date(timeIntervalSinceNow: seconds)
             while Date() < end {
                 if moving { source.now += 0.01 }
-                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.004))
+                let event = NSApplication.shared.nextEvent(
+                    matching: .any, until: Date(timeIntervalSinceNow: 0.004), inMode: .default, dequeue: true
+                )
+                if let event { NSApplication.shared.sendEvent(event) }
             }
+            return view.drawnFrames - before
         }
-        run(1)
-        print("window: visible \(window.occlusionState.contains(.visible)), \(view.drawnFrames) frames in 1 s, live and moving")
-        source.isLive = false
-        run(0.3, moving: false)
-        var frames = view.drawnFrames
-        run(0.5, moving: false)
-        print("not live: drawing \(view.isDrawing), \(view.drawnFrames - frames) frames in 0.5 s")
-        frames = view.drawnFrames
-        source.keys = [sounding(60)]
-        run(0.5, moving: false)
-        print("a key changed: \(view.drawnFrames - frames) frames, drawing \(view.isDrawing)")
-        frames = view.drawnFrames
-        window.setContentSize(CGSize(width: 320, height: 220))
-        run(0.5, moving: false)
-        print("resized: \(view.drawnFrames - frames) frames, drawing \(view.isDrawing)")
-        source.isLive = true
-        run(0.5)
-        print("live again: drawing \(view.isDrawing)")
+
+        window.orderFrontRegardless()
+        _ = run(1)
+        try #require(window.occlusionState.contains(.visible), "the screen must be on and unlocked")
+        #expect(view.isDrawing)
+        let frames = run(1)
+        #expect(frames >= 30, "\(frames) frames in a second")
+
+        cover.orderFrontRegardless()
+        _ = run(1)
+        #expect(!view.isDrawing, "covered")
+        #expect(run(0.5) == 0)
+        cover.orderOut(nil)
+        _ = run(1)
+        #expect(view.isDrawing, "uncovered")
+        #expect(run(0.5) > 10)
+
         window.orderOut(nil)
-        run(0.3)
-        frames = view.drawnFrames
-        run(0.5)
-        print("ordered out: drawing \(view.isDrawing), \(view.drawnFrames - frames) frames in 0.5 s")
-        window.contentView = nil
+        _ = run(0.5)
+        #expect(!view.isDrawing, "ordered out")
+        #expect(run(0.5) == 0)
+        window.orderFrontRegardless()
+        _ = run(1)
+        #expect(view.isDrawing, "ordered in")
+        #expect(run(0.5) > 10)
+
+        source.isLive = false
+        _ = run(0.5, moving: false)
+        #expect(!view.isDrawing, "not live")
+        #expect(run(0.5, moving: false) == 0)
+        source.keys = [sounding(60)]
+        #expect(run(0.5, moving: false) >= 1, "a key changed")
+        #expect(!view.isDrawing)
+        window.setContentSize(CGSize(width: 320, height: 220))
+        #expect(run(0.5, moving: false) >= 1, "a new size")
+        source.isLive = true
+        #expect(run(0.5) > 10, "live again")
     }
 }

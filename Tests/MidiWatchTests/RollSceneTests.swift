@@ -69,14 +69,15 @@ struct RollSceneTests {
         #expect(trails[0].parameters.z > trails[1].parameters.z && trails[1].parameters.z > trails[2].parameters.z)
     }
 
-    @Test("a sounding key is its colour mixed with the channel's by the brightness, never less than 0.2")
+    @Test("a sounding key is its colour mixed with the channel's by the brightness, white ones at least by 0.45, black ones by 0.2")
     func keyColors() throws {
         let lit = scene { $0.keys = [sounding(60), sounding(62, channel1, 0.5), sounding(64, channel1, 0)] }.litWhiteKeys
         let ivory = Theme.whiteKey.linear, mint = Theme.channels[0].linear
         try #require(lit.count == 3)
         #expect(isClose(lit[0].color, mint))
-        #expect(isClose(lit[1].color, ivory + (mint - ivory) * 0.5))
-        #expect(isClose(lit[2].color, ivory + (mint - ivory) * 0.2))
+        // From 0.45 to 1, so that a soft note is seen on ivory.
+        #expect(isClose(lit[1].color, ivory + (mint - ivory) * 0.725))
+        #expect(isClose(lit[2].color, ivory + (mint - ivory) * 0.45))
         let black = scene { $0.keys = [sounding(61, channel1, 0.5)] }.litBlackKeys
         try #require(black.count == 1)
         #expect(black[0].color == Theme.blackKey.linear + (mint - Theme.blackKey.linear) * 0.5)
@@ -95,7 +96,49 @@ struct RollSceneTests {
         let lit = scene { $0.keys = [sounding(60, channel2, 0.5), sounding(60, channel1, 1)] }.litWhiteKeys
         let ivory = Theme.whiteKey.linear, amber = Theme.channels[1].linear
         try #require(lit.count == 2)
-        #expect(isClose(lit[0].color, Theme.channels[0].linear) && isClose(lit[1].color, ivory + (amber - ivory) * 0.5))
+        #expect(isClose(lit[0].color, Theme.channels[0].linear) && isClose(lit[1].color, ivory + (amber - ivory) * 0.725))
+    }
+
+    @Test("16 channels on a narrow key all have a stripe within it", arguments: RollOrientation.allCases, [60, 61] as [UInt8])
+    func manyStripes(orientation: RollOrientation, note: UInt8) throws {
+        let channels = (0..<16).map { ChannelKey(group: 0, channel: $0) }
+        // White keys of 7.5 points.
+        let size = orientation == .rising ? CGSize(width: 52.5, height: 158) : CGSize(width: 158, height: 52.5)
+        let scene = RollScene(
+            inputs { $0.orientation = orientation; $0.keys = channels.map { sounding(note, $0) } }, spans: [], size: size, scale: 2
+        )
+        let lit = note == 60 ? scene.litWhiteKeys : scene.litBlackKeys
+        let key = try #require(note == 60 ? scene.whiteKeys.first : scene.blackKeys.first).rect
+        #expect(lit.count == 16)
+        for stripe in lit {
+            #expect(stripe.rect.width > 0 && stripe.rect.height > 0)
+            #expect(key.insetBy(dx: -0.001, dy: -0.001).contains(stripe.rect), "\(stripe.rect)")
+        }
+        // They share the key evenly, next to each other.
+        let widths = lit.map { orientation == .rising ? $0.rect.width : $0.rect.height }
+        #expect(widths.min()! > 0.5 * widths.max()!)
+    }
+
+    @Test(
+        "keys narrower than their gap, and other extremes, give no empty or infinite rectangle",
+        arguments: [0.2, 1, 3, 20, 52.5], RollOrientation.allCases
+    )
+    func extremes(length: Double, orientation: RollOrientation) {
+        for scale in [1.0, 2.0] {
+            let size = orientation == .rising ? CGSize(width: length, height: 158) : CGSize(width: 158, height: length)
+            let scene = RollScene(
+                inputs {
+                    $0.orientation = orientation
+                    $0.keyRange = KeyboardLayout.full128
+                    $0.keys = (0..<128).flatMap { note in (0..<16).map { sounding(note, ChannelKey(group: 0, channel: $0)) } }
+                },
+                spans: [span(60, 15, nil), span(61, 19.99, 20)], size: size, scale: scale
+            )
+            for instance in scene.layers.joined() {
+                let numbers = [instance.origin.x, instance.origin.y, instance.size.x, instance.size.y]
+                #expect(numbers.allSatisfy { $0.isFinite } && instance.size.x > 0 && instance.size.y > 0, "\(instance.rect)")
+            }
+        }
     }
 
     @Test("a closed roll has no trails and no grid, only the keys")

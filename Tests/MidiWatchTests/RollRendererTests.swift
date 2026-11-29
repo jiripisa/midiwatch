@@ -3,6 +3,7 @@ import Foundation
 import Metal
 import MidiWatchCore
 import MidiWatchLayout
+import Synchronization
 import Testing
 @testable import MidiWatch
 
@@ -55,15 +56,59 @@ struct RollRendererTests {
 
     @Test("a shader that does not compile, or lacks a function, throws", arguments: ["this is no shader", "", "kernel void other() {}"])
     func badShader(source: String) {
-        #expect(throws: (any Error).self) { try RollRenderer(device: Offscreen.device!, source: source) }
+        #expect(throws: (any Error).self) { try RollRenderer(device: Offscreen.device!, source: source, pipelines: RollPipelines { _ in }) }
     }
 
-    @Test("a texture of another format or without a size is left alone")
+    @Test("no device throws as such")
+    func noDevice() {
+        #expect(throws: RollRenderer.Failure.noDevice) { try RollRenderer(device: nil) }
+    }
+
+    @Test("a failure is prepared and logged once for a device, with the error itself")
+    func failureOnce() throws {
+        let logged = Mutex<[String]>([])
+        let pipelines = RollPipelines { error in logged.withLock { $0.append("\(error)") } }
+        var errors: [String] = []
+        for _ in 0..<5 {
+            do {
+                _ = try RollRenderer(device: Offscreen.device!, source: "this is no shader", pipelines: pipelines)
+            } catch {
+                errors.append("\(error)")
+            }
+        }
+        #expect(errors.count == 5 && Set(errors).count == 1)
+        #expect(logged.withLock { $0 } == Array(errors.prefix(1)))
+        #expect(pipelines.attempts == 1)
+        _ = try RollRenderer(device: Offscreen.device!, pipelines: pipelines)
+        #expect(logged.withLock { $0.count } == 1, "what works is not logged")
+    }
+
+    @Test("a texture of another format is left as it is")
     func badTexture() throws {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: 8, height: 8, mipmapped: false)
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: 8, height: 8, mipmapped: false)
         descriptor.usage = .renderTarget
+        descriptor.storageMode = .shared
         let texture = try #require(Offscreen.device?.makeTexture(descriptor: descriptor))
-        offscreen.draw(scene(8, 8), into: texture)
+        let before = (0..<256).map { UInt8($0) }
+        let all = MTLRegionMake2D(0, 0, 8, 8)
+        texture.replace(region: all, mipmapLevel: 0, withBytes: before, bytesPerRow: 32)
+        var scene = scene(8, 8)
+        scene.trails = [RectInstance(CGRect(x: 0, y: 0, width: 8, height: 8), color: Theme.accent.linear)]
+        offscreen.draw(scene, into: texture)
+        var after = [UInt8](repeating: 0, count: 256)
+        texture.getBytes(&after, bytesPerRow: 32, from: all, mipmapLevel: 0)
+        #expect(after == before)
+    }
+
+    @Test("a scene without a size is only the background")
+    func sceneWithoutSize() throws {
+        let texture = offscreen.texture(for: scene(8, 8))
+        var empty = scene(0, 0)
+        empty.trails = [RectInstance(CGRect(x: 0, y: 0, width: 8, height: 8), color: Theme.accent.linear)]
+        offscreen.draw(empty, into: texture)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        texture.getBytes(&pixel, bytesPerRow: 4, from: MTLRegionMake2D(4, 4, 1, 1), mipmapLevel: 0)
+        #expect(Pixel(red: Int(pixel[2]), green: Int(pixel[1]), blue: Int(pixel[0])).isClose(to: Pixel(Theme.background), within: 1))
     }
 
     // MARK: Colours
@@ -113,9 +158,20 @@ struct RollRendererTests {
         let image = image { $0.keys = [sounding(60), sounding(64, channel2, 0.5)] }
         #expect(image[10, 290].isClose(to: Pixel(Theme.channels[0])))
         let ivory = Theme.whiteKey.linear
-        #expect(image[50, 290].isClose(to: Pixel(linear: ivory + (Theme.channels[1].linear - ivory) * 0.5)))
+        #expect(image[50, 290].isClose(to: Pixel(linear: ivory + (Theme.channels[1].linear - ivory) * 0.725)))
         // C sharp, over both its neighbours.
         for x in [16, 20, 24] { #expect(image[x, 240].isClose(to: Pixel(Theme.blackKey)), "\(x)") }
+    }
+
+    @Test("a soft note on a white key is clearly seen, in every colour, and a harder one more", arguments: 0..<16)
+    func softKeys(channel: Int) {
+        let key = ChannelKey(group: 0, channel: UInt8(channel))
+        func difference(_ brightness: Double) -> Int {
+            let lit = image { $0.keys = [sounding(60, key, brightness)] }[10, 290], ivory = Pixel(Theme.whiteKey)
+            return abs(lit.red - ivory.red) + abs(lit.green - ivory.green) + abs(lit.blue - ivory.blue)
+        }
+        #expect(difference(0.2) >= 35, "\(difference(0.2))")
+        #expect(difference(0.2) < difference(0.6) && difference(0.6) < difference(1))
     }
 
     @Test("a sounding black key")

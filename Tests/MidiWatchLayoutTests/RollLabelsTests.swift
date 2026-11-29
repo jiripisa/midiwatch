@@ -80,16 +80,44 @@ struct RollLabelsTests {
         #expect(sideways.map(\.position) == [CGPoint(x: 50, y: 15), CGPoint(x: 100, y: 15)])
     }
 
-    @Test("crowded beats show only the bars, crowded bars nothing, seconds have no numbers")
+    private func labels(_ times: [(time: Double, beat: Int)]) -> [String] {
+        let lines = times.map { GridLine(time: $0.time, strength: $0.beat == 1 ? 1 : 0.4, beat: $0.beat) }
+        return RollLabels.beats(lines, layout(.leftToRight), now: 20, in: CGRect(x: 0, y: 0, width: 100, height: 100))
+            .map { "\($0.text) at \(Int($0.position.x))" }
+    }
+
+    /// 10 points per second, from x 0 at 10 s.
+    private func beats(every interval: Double) -> [String] {
+        labels((0..<9).map { (10 + Double($0) * interval, $0 % 4 + 1) })
+    }
+
+    @Test("of crowded beats only those that collide are left out, bars first")
     func crowdedBeats() {
+        #expect(beats(every: 1).map { $0.prefix(1) } == ["1", "3", "1", "3", "1"])
+        #expect(beats(every: 0.5) == ["1 at 0", "1 at 20", "1 at 40"])
+        // The bars are 12 points apart: the last one, and the one before the last but one.
+        #expect(beats(every: 0.3) == ["1 at 0", "1 at 24"])
+        #expect(beats(every: 2).count == 5 + 4)
+    }
+
+    @Test("the beat before a Start gives way to the bar after it, the other numbers stay")
+    func start() {
+        #expect(labels([(11, 1), (13, 2), (15, 3), (16, 1), (18, 2)])
+            == ["1 at 10", "2 at 30", "1 at 60", "2 at 80"])
+    }
+
+    @Test("a bar wins also over a later beat, the later of two bars, and the later of two beats")
+    func priority() {
+        #expect(labels([(12, 1), (13, 2)]) == ["1 at 20"])
+        #expect(labels([(12, 1), (13, 1)]) == ["1 at 30"])
+        #expect(labels([(12, 2), (13, 3)]) == ["3 at 30"])
+        // Exactly 16 points are enough.
+        #expect(labels([(12, 2), (13.6, 3)]).count == 2)
+    }
+
+    @Test("seconds have no numbers")
+    func seconds() {
         let frame = CGRect(x: 0, y: 0, width: 100, height: 100)
-        func labels(_ interval: Double) -> [String] {
-            let lines = (0..<9).map { GridLine(time: 10 + Double($0) * interval, strength: $0 % 4 == 0 ? 1 : 0.4, beat: $0 % 4 + 1) }
-            return RollLabels.beats(lines, layout(.leftToRight), now: 20, in: frame).map(\.text)
-        }
-        #expect(labels(2) == ["1", "2", "3", "4", "1", "2", "3", "4", "1"])
-        #expect(labels(0.5) == ["1", "1", "1"])
-        #expect(labels(0.1).isEmpty)
         #expect(RollLabels.beats([GridLine(time: 12, strength: 1)], layout(.rising), now: 20, in: frame).isEmpty)
     }
 

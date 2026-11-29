@@ -87,7 +87,11 @@ public struct KeyboardLayout: Equatable, Sendable {
     /// Equal sub-rects of the key's lane, one per distinct channel, ordered by `ChannelKey`
     /// (left to right, or bottom to top on a vertical keyboard).
     public func stripes(for note: UInt8, channels: [ChannelKey]) -> [KeyStripe] {
-        let key = rect(for: note)
+        stripes(of: rect(for: note), channels: channels)
+    }
+
+    /// The same for a part of a key.
+    public func stripes(of key: CGRect, channels: [ChannelKey]) -> [KeyStripe] {
         let sorted = Set(channels).sorted()
         guard !sorted.isEmpty else { return [] }
         return sorted.enumerated().map { index, channel in

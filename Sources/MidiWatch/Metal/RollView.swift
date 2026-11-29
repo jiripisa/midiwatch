@@ -46,7 +46,7 @@ final class RollPacer {
     }
 
     /// What to draw in this frame, nil when it is the same as before. A scene counts as drawn only
-    /// with `didDraw`, so a dropped frame is tried again.
+    /// with `didDraw`, so a dropped frame is tried again; after a failed one, call `invalidate`.
     func nextFrame(size: CGSize, scale: CGFloat) -> RollScene? {
         let current = inputs()
         let scene = RollScene(current, size: size, scale: scale)
@@ -85,12 +85,12 @@ final class RollPacer {
 
 // MARK: - The view
 
-/// Hosts a Metal layer, or a message where there is no Metal.
+/// Hosts a Metal layer, or a message where Metal cannot be used.
 final class RollNSView: NSView {
 
-    static let unavailableMessage = "Keyboards and rolls cannot be shown, as Metal is not available."
-    /// Frames in flight.
-    private static let frameLimit = 3
+    static let noDeviceMessage = "Keyboards and rolls cannot be shown: there is no Metal device."
+    static let pipelineMessage = "Keyboards and rolls cannot be shown: preparing the graphics failed. The system log has the details."
+    private static let drawableCount = 3
 
     var inputs: @MainActor () -> RollInputs {
         get { pacer.inputs }
@@ -105,23 +105,26 @@ final class RollNSView: NSView {
     ]
 
     private let pacer: RollPacer
-    private let renderer: RollRenderer?
     private let metalLayer = CAMetalLayer()
-    private let framesInFlight = DispatchSemaphore(value: frameLimit)
+    /// One drawable is on the screen.
+    private let gate = FrameGate(limit: drawableCount - 1)
+    private var presenter: FramePresenter?
     private var link: CADisplayLink?
 
     init(
         inputs: @escaping @MainActor () -> RollInputs,
-        device: (any MTLDevice)? = MTLCreateSystemDefaultDevice(), shaders: String = Shaders.source
+        renderer: Result<RollRenderer, any Error> = Result { try RollRenderer(device: MTLCreateSystemDefaultDevice()) },
+        nextTarget: (@Sendable () -> FrameTarget?)? = nil
     ) {
         pacer = RollPacer(inputs: inputs)
-        renderer = device.flatMap { try? RollRenderer(device: $0, source: shaders) }
         super.init(frame: .zero)
-        if renderer != nil, let device {
-            hostLayer(device)
+        switch renderer {
+        case .success(let renderer):
+            hostLayer(renderer.device)
+            presenter = FramePresenter(renderer, nextTarget: nextTarget ?? LayerTargets(layer: metalLayer).next)
             pacer.onWake = { [weak self] in self?.updateLink() }
-        } else {
-            showMessage()
+        case .failure(let error):
+            showMessage(error as? RollRenderer.Failure == .noDevice ? Self.noDeviceMessage : Self.pipelineMessage)
         }
     }
 
@@ -132,8 +135,10 @@ final class RollNSView: NSView {
 
     /// Frames are coming.
     var isDrawing: Bool { link?.isPaused == false }
-    /// How many frames were drawn; for tests.
+    // For tests: the frames that were handed over, those of them that failed, and those not finished.
     private(set) var drawnFrames = 0
+    private(set) var failedFrames = 0
+    var framesInFlight: Int { gate.inFlight }
 
     /// Draws nothing more; called when the view is removed.
     func stop() {
@@ -147,15 +152,15 @@ final class RollNSView: NSView {
         metalLayer.colorspace = CGColorSpace(name: CGColorSpace.sRGB)
         metalLayer.framebufferOnly = true
         metalLayer.isOpaque = true
-        metalLayer.maximumDrawableCount = Self.frameLimit
+        metalLayer.maximumDrawableCount = Self.drawableCount
         metalLayer.presentsWithTransaction = false
         // The layer is the view's own, so it is set first.
         layer = metalLayer
         wantsLayer = true
     }
 
-    private func showMessage() {
-        let message = NSTextField(wrappingLabelWithString: Self.unavailableMessage)
+    private func showMessage(_ text: String) {
+        let message = NSTextField(wrappingLabelWithString: text)
         message.alignment = .center
         message.textColor = .secondaryLabelColor
         message.translatesAutoresizingMaskIntoConstraints = false
@@ -181,7 +186,7 @@ final class RollNSView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard renderer != nil, window != nil else { return }
+        guard presenter != nil, window != nil else { return }
         let link = displayLink(target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.frame))
         link.add(to: .main, forMode: .common)
         self.link = link
@@ -241,7 +246,7 @@ final class RollNSView: NSView {
     }
 
     private func updateDrawableSize() {
-        guard renderer != nil else { return }
+        guard presenter != nil else { return }
         let scale = window?.backingScaleFactor ?? 1
         let size = CGSize(width: (bounds.width * scale).rounded(), height: (bounds.height * scale).rounded())
         metalLayer.contentsScale = scale
@@ -252,28 +257,45 @@ final class RollNSView: NSView {
 
     // MARK: Drawing
 
-    /// Called by the display link.
+    /// Called by the display link. Waits neither for the GPU nor for a drawable: while those lag behind,
+    /// the gate is full and the frame is dropped; the next one shows the same and more.
     func drawFrame() {
-        guard let renderer, bounds.width > 0, bounds.height > 0 else { return }
+        guard let presenter, bounds.width > 0, bounds.height > 0 else { return }
         // Scrolled out of sight. What is not live is drawn all the same, so that it comes to a pause.
         if visibleRect.isEmpty, inputs().isLive { return }
         guard let scene = pacer.nextFrame(size: bounds.size, scale: metalLayer.contentsScale) else {
             return updateLink()
         }
-        // Never wait for the GPU: this frame is dropped, the next one shows the same and more.
-        guard framesInFlight.wait(timeout: .now()) == .success else { return }
-        guard let commandBuffer = renderer.commandQueue.makeCommandBuffer(),
-              let drawable = metalLayer.nextDrawable()
-        else {
-            framesInFlight.signal()
-            return
-        }
-        renderer.draw(scene, into: drawable.texture, commandBuffer: commandBuffer)
-        commandBuffer.addCompletedHandler { [framesInFlight] _ in framesInFlight.signal() }
-        commandBuffer.present(drawable)
-        commandBuffer.commit()
+        guard let slot = gate.begin() else { return }
         pacer.didDraw(scene)
         drawnFrames += 1
+        presenter.present(scene) { [weak self] outcome in
+            slot.end()
+            guard outcome == .failed else { return }
+            Task { @MainActor in self?.frameFailed() }
+        }
+    }
+
+    /// It is drawn again.
+    private func frameFailed() {
+        failedFrames += 1
+        pacer.invalidate()
+    }
+}
+
+/// `@unchecked`: drawables may be asked for on any thread.
+private final class LayerTargets: @unchecked Sendable {
+
+    private let layer: CAMetalLayer
+
+    init(layer: CAMetalLayer) {
+        self.layer = layer
+    }
+
+    func next() -> FrameTarget? {
+        layer.nextDrawable().map { drawable in
+            FrameTarget(texture: drawable.texture) { $0.present(drawable) }
+        }
     }
 }
 

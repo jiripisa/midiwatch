@@ -1,11 +1,13 @@
 import Metal
+import os
 import Synchronization
 
 /// Draws scenes with one instanced pipeline.
+/// It may be used on any thread.
 ///
 /// The target is sRGB: colours are linear and premultiplied up to the blending, and a hex colour of
 /// the theme reaches the screen as that value.
-final class RollRenderer {
+final class RollRenderer: Sendable {
 
     enum Failure: Error {
         case noDevice, noCommandQueue, noFunction
@@ -22,7 +24,7 @@ final class RollRenderer {
     }
 
     /// What all renderers of a device share.
-    private struct Shared: Sendable {
+    fileprivate struct Shared: Sendable {
         let queue: any MTLCommandQueue
         let pipeline: any MTLRenderPipelineState
 
@@ -47,27 +49,16 @@ final class RollRenderer {
         }
     }
 
-    private struct Key: Hashable {
-        let device: UInt64
-        let source: String
-    }
-
-    private static let shared = Mutex<[Key: Shared]>([:])
-
     let commandQueue: any MTLCommandQueue
     let pipeline: any MTLRenderPipelineState
-    private let device: any MTLDevice
+    let device: any MTLDevice
     private let buffers = BufferPool()
 
-    /// The first renderer of a device compiles the shader. Throws when it does not compile.
-    init(device: any MTLDevice, source: String = Shaders.source) throws {
-        let key = Key(device: device.registryID, source: source)
-        let shared = try Self.shared.withLock { cache in
-            if let known = cache[key] { return known }
-            let new = try Shared(device, source: source)
-            cache[key] = new
-            return new
-        }
+    /// The first renderer of a device compiles the shader. Throws when it does not compile, or
+    /// there is no device.
+    init(device: (any MTLDevice)?, source: String = Shaders.source, pipelines: RollPipelines = .shared) throws {
+        guard let device else { throw Failure.noDevice }
+        let shared = try pipelines.shared(device, source: source)
         self.device = device
         commandQueue = shared.queue
         pipeline = shared.pipeline
@@ -120,6 +111,44 @@ final class RollRenderer {
                 instanceCount: ranges[pass.layer].count, baseInstance: ranges[pass.layer].first
             )
         }
+    }
+}
+
+/// What was prepared for each device, also that it failed: it is not tried again for each view.
+final class RollPipelines: Sendable {
+
+    private struct Key: Hashable {
+        let device: UInt64
+        let source: String
+    }
+
+    private static let logger = Logger(subsystem: "MidiWatch", category: "Renderer")
+
+    static let shared = RollPipelines { error in
+        logger.error("the Metal pipeline could not be made: \(String(describing: error), privacy: .public)")
+    }
+
+    private let cache = Mutex<[Key: Result<RollRenderer.Shared, any Error>]>([:])
+    private let log: @Sendable (any Error) -> Void
+
+    /// `log` is called once for each failure.
+    init(log: @escaping @Sendable (any Error) -> Void) {
+        self.log = log
+    }
+
+    /// How often something was prepared; for tests.
+    var attempts: Int { cache.withLock { $0.count } }
+
+    fileprivate func shared(_ device: any MTLDevice, source: String) throws -> RollRenderer.Shared {
+        let key = Key(device: device.registryID, source: source)
+        let (result, isNew) = cache.withLock { cache in
+            if let known = cache[key] { return (known, false) }
+            let new = Result { try RollRenderer.Shared(device, source: source) }
+            cache[key] = new
+            return (new, true)
+        }
+        if isNew, case .failure(let error) = result { log(error) }
+        return try result.get()
     }
 }
 
