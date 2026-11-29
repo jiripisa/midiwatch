@@ -29,7 +29,7 @@ Anti-goals [C]: losing messages silently; slow drawing affecting capture; conver
 - [A] **One panel = one MIDI port (CoreMIDI source).** The user can rename a port ("TEO-5").
 - [U] The user picks ports to monitor from a list of everything available. [A] The list is grouped by device and can be checked in bulk. [C] It includes virtual sources and updates when devices come and go.
 - [U] The Ports panel can be hidden, because the user mostly keeps one setup and does not need to see it all the time. [C] It is a standard macOS sidebar with the toolbar toggle and shortcut; the canvas takes over its space, and the state is remembered. It is visible on first launch, when nothing is selected yet. Hiding it does not affect monitoring.
-- [C] Selection, names, filters and mute/hide states persist per port, keyed by the CoreMIDI unique ID with the port name as a fallback. A selected port that disappears has its panel dimmed and its sounding notes ended; it reconnects automatically. Nothing is selected on first launch.
+- [C] Selection, names, filters and mute/hide states persist per port, keyed by the CoreMIDI unique ID; the port name together with the device name is the fallback, used only when unambiguous. A selected port that disappears has its panel dimmed and its sounding notes ended; it reconnects automatically. Nothing is selected on first launch.
 - [U] The user can start and stop monitoring and reset the displayed data.
 
 | Action | What is shown | What keeps running |
