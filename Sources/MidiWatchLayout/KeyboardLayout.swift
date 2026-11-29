@@ -16,7 +16,7 @@ public struct KeyStripe: Equatable, Sendable {
 ///
 /// Horizontal (`.rising`): the keys run along the width, low notes on the left, black keys at the top
 /// (the side facing the roll). Vertical (`.leftToRight`): the same geometry turned onto the height, low
-/// notes at the bottom and black keys on the right (the side facing the roll).
+/// notes at the bottom and black keys at the left (outer) edge.
 public struct KeyboardLayout: Equatable, Sendable {
     public static let full88: ClosedRange<UInt8> = 21...108
     public static let full128: ClosedRange<UInt8> = 0...127
@@ -41,8 +41,8 @@ public struct KeyboardLayout: Equatable, Sendable {
     public init(range: ClosedRange<UInt8>, size: CGSize, orientation: RollOrientation) {
         var low = range.lowerBound
         var high = range.upperBound
-        if Self.isBlack(low), low > 0 { low -= 1 }
-        if Self.isBlack(high), high < 127 { high += 1 }
+        if Self.isBlack(low) { low -= 1 }
+        if Self.isBlack(high) { high += 1 }
         noteRange = low...high
         self.size = size
         self.orientation = orientation

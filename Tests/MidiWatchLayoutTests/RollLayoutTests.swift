@@ -174,4 +174,83 @@ struct RollLayoutTests {
         let t = rising().trails(spans: spans, now: 8)
         #expect(!t.isEmpty)
     }
+
+    private func overlapsInBothAxes(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.minX < b.maxX - 1e-9 && b.minX < a.maxX - 1e-9 && a.minY < b.maxY - 1e-9 && b.minY < a.maxY - 1e-9
+    }
+
+    @Test("a chain of overlapping channels on one note never draws over itself")
+    func chain() {
+        let ch2 = ChannelKey(group: 0, channel: 2)
+        let spans = [
+            NoteSpan(note: 60, channel: ch0, velocity: 1, start: 0, end: 1),
+            NoteSpan(note: 60, channel: ch1, velocity: 1, start: 0.5, end: 1.5),
+            NoteSpan(note: 60, channel: ch2, velocity: 1, start: 1.2, end: 2),
+        ]
+        let t = rising().trails(spans: spans, now: 3)
+        #expect(t.count == 3)
+        for a in t { #expect(abs(a.rect.width - 10.0 / 3) < 1e-9) }
+        for (i, a) in t.enumerated() {
+            for b in t[(i + 1)...] { #expect(!overlapsInBothAxes(a.rect, b.rect)) }
+        }
+        #expect(t.map(\.rect.minX).map { ($0 / (10.0 / 3)).rounded() } == [0, 1, 2])
+    }
+
+    @Test("20 spans trilling on one note across three channels keep to their own lanes")
+    func trill() {
+        let channels = (0..<3).map { ChannelKey(group: 0, channel: UInt8($0)) }
+        let spans = (0..<20).map { i in
+            NoteSpan(note: 60, channel: channels[i % 3], velocity: 1, start: Double(i) * 0.3, end: Double(i) * 0.3 + 0.5)
+        }
+        let t = rising(window: 8).trails(spans: spans, now: 7)
+        #expect(t.count == 20)
+        #expect(t.allSatisfy { abs($0.rect.width - 10.0 / 3) < 1e-9 })
+        for (i, a) in t.enumerated() {
+            for b in t[(i + 1)...] { #expect(!overlapsInBothAxes(a.rect, b.rect)) }
+        }
+    }
+
+    @Test("a cluster that ends and a new one that starts without overlap get the full lane again")
+    func clustersSeparate() {
+        let spans = [
+            NoteSpan(note: 60, channel: ch0, velocity: 1, start: 0, end: 1),
+            NoteSpan(note: 60, channel: ch1, velocity: 1, start: 0.5, end: 1.5),
+            NoteSpan(note: 60, channel: ch1, velocity: 1, start: 2, end: 3),
+        ]
+        let t = rising().trails(spans: spans, now: 4)
+        #expect(t[0].rect.width == 5 && t[1].rect.width == 5)
+        #expect(t[2].rect.width == 10)
+    }
+
+    @Test("one channel alone in a cluster takes the full lane even with several spans")
+    func oneChannelCluster() {
+        let spans = [
+            NoteSpan(note: 60, channel: ch0, velocity: 1, start: 0, end: 1),
+            NoteSpan(note: 60, channel: ch0, velocity: 1, start: 0.5, end: 1.5),
+        ]
+        #expect(rising().trails(spans: spans, now: 3).allSatisfy { $0.rect.width == 10 })
+    }
+
+    @Test("a worst case of 2,000 spans on one note stays linear and correct")
+    func worstCase() {
+        let channels = (0..<3).map { ChannelKey(group: 0, channel: UInt8($0)) }
+        // Every span overlaps its neighbours: one cluster of 2,000 spans.
+        let spans = (0..<2000).map { i in
+            NoteSpan(note: 60, channel: channels[i % 3], velocity: 1, start: Double(i) * 0.004, end: Double(i) * 0.004 + 1)
+        }
+        var examined = 0
+        let t = rising(window: 32).layout(spans: spans, now: 9, examined: &examined)
+        #expect(examined <= 4 * spans.count)
+        #expect(t.count == 2000)
+        #expect(t.allSatisfy { abs($0.rect.width - 10.0 / 3) < 1e-9 })
+        for trail in t {
+            #expect(abs(trail.rect.minX - 10.0 / 3 * Double(trail.channel.channel)) < 1e-9)
+        }
+    }
+
+    @Test("a span that starts after now is dropped")
+    func future() {
+        let span = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 11, end: nil)
+        #expect(rising().trails(spans: [span], now: 10).isEmpty)
+    }
 }

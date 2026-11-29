@@ -35,19 +35,29 @@ public struct RollLayout: Equatable, Sendable {
         self.window = Self.clamped(window)
     }
 
-    private static func clamped(_ window: Double) -> Double {
+    /// The one clamp of a window to 2...32 seconds, shared with `BeatGrid`.
+    static func clamped(_ window: Double) -> Double {
         guard !window.isNaN else { return 2 }
         return min(max(window, 2), 32)
     }
 
     /// Trails for the spans, white keys first and black keys after, each in input order, so black ones
-    /// draw on top. Trails outside the window or the key range are omitted.
+    /// draw on top. Trails outside the window or the key range are omitted. Spans of one note that overlap
+    /// in time, directly or through a chain, form a cluster whose distinct channels share the lane side by
+    /// side, each in its fixed place by `ChannelKey` order; anything else takes the full lane.
     public func trails(spans: [NoteSpan], now: Double) -> [TrailRect] {
+        var examined = 0
+        return layout(spans: spans, now: now, examined: &examined)
+    }
+
+    /// `trails`, counting in `examined` how many spans were looked at (for the linearity test).
+    func layout(spans: [NoteSpan], now: Double, examined: inout Int) -> [TrailRect] {
         let windowStart = now - window
-        // Visible spans, grouped by note and ordered by start so that a note's overlaps sit together.
+        // Visible spans, grouped by note and ordered by start so that overlapping spans sit together.
         var visible: [Int] = []
         visible.reserveCapacity(spans.count)
-        for (index, span) in spans.enumerated() where keyboard.contains(span.note) && (span.end ?? now) > windowStart {
+        for (index, span) in spans.enumerated()
+        where keyboard.contains(span.note) && span.start <= now && (span.end ?? now) > windowStart {
             visible.append(index)
         }
         visible.sort { a, b in
@@ -55,18 +65,38 @@ public struct RollLayout: Equatable, Sendable {
         }
 
         var slots = [TrailRect?](repeating: nil, count: spans.count)
-        var groupStart = 0
-        while groupStart < visible.count {
-            let note = spans[visible[groupStart]].note
-            var groupEnd = groupStart + 1
-            while groupEnd < visible.count, spans[visible[groupEnd]].note == note { groupEnd += 1 }
-            for position in groupStart..<groupEnd {
-                let index = visible[position]
-                let (lane, count) = subLane(of: index, group: visible[groupStart..<groupEnd], spans: spans,
-                                            now: now, windowStart: windowStart)
-                slots[index] = trail(for: spans[index], lane: lane, of: count, now: now)
+        var channels: [ChannelKey] = []
+        var clusterStart = 0
+        while clusterStart < visible.count {
+            // Sweep: a span joins the cluster while it starts before the latest end seen so far.
+            let note = spans[visible[clusterStart]].note
+            var reach = min(spans[visible[clusterStart]].end ?? now, now)
+            var clusterEnd = clusterStart + 1
+            while clusterEnd < visible.count {
+                let candidate = spans[visible[clusterEnd]]
+                guard candidate.note == note, max(candidate.start, windowStart) < reach else { break }
+                reach = max(reach, min(candidate.end ?? now, now))
+                clusterEnd += 1
             }
-            groupStart = groupEnd
+            examined += clusterEnd - clusterStart
+            channels.removeAll(keepingCapacity: true)
+            if clusterEnd - clusterStart > 1 {
+                for position in clusterStart..<clusterEnd { channels.append(spans[visible[position]].channel) }
+                channels.sort()
+                var distinct = 0
+                for channel in channels where distinct == 0 || channels[distinct - 1] != channel {
+                    channels[distinct] = channel
+                    distinct += 1
+                }
+                channels.removeLast(channels.count - distinct)
+            }
+            for position in clusterStart..<clusterEnd {
+                let index = visible[position]
+                examined += 1
+                let lane = channels.count > 1 ? (channels.firstIndex(of: spans[index].channel) ?? 0) : 0
+                slots[index] = trail(for: spans[index], lane: lane, of: max(channels.count, 1), now: now)
+            }
+            clusterStart = clusterEnd
         }
 
         var result: [TrailRect] = []
@@ -77,25 +107,6 @@ public struct RollLayout: Equatable, Sendable {
             }
         }
         return result
-    }
-
-    /// The position of the span's channel among the channels of its note that sound together with it
-    /// within the window, and how many there are (1 when it sounds alone).
-    private func subLane(of index: Int, group: ArraySlice<Int>, spans: [NoteSpan],
-                         now: Double, windowStart: Double) -> (lane: Int, count: Int) {
-        let span = spans[index]
-        let low = max(span.start, windowStart)
-        let high = min(span.end ?? now, now)
-        var others: [ChannelKey] = []
-        for other in group where other != index {
-            let candidate = spans[other]
-            guard candidate.channel != span.channel,
-                  max(candidate.start, windowStart) < high, low < min(candidate.end ?? now, now),
-                  !others.contains(candidate.channel) else { continue }
-            others.append(candidate.channel)
-        }
-        guard !others.isEmpty else { return (0, 1) }
-        return (others.reduce(0) { $0 + ($1 < span.channel ? 1 : 0) }, others.count + 1)
     }
 
     private func trail(for span: NoteSpan, lane: Int, of count: Int, now: Double) -> TrailRect? {

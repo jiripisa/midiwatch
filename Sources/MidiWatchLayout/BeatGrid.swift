@@ -21,6 +21,7 @@ public enum BeatGrid {
     /// The lines in `now - window ... now`, oldest first. With a running clock these are its beats, with
     /// bar starts strong; without one they are whole seconds (every 4th strong), 2 s apart in wide windows.
     public static func lines(clock: ClockTracker?, window: Double, now: Double) -> [GridLine] {
+        let window = RollLayout.clamped(window)
         let from = now - window
         if let clock, clock.isRunning(now: now) {
             return clock.beats(in: from...now).map { GridLine(time: $0.time, strength: $0.isBar ? strong : weak) }

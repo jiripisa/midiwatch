@@ -53,4 +53,10 @@ struct BeatGridTests {
         let sixteen = BeatGrid.lines(clock: nil, window: 16, now: 30)
         #expect(sixteen.count == 17)
     }
+
+    @Test("the window is clamped to 2...32 seconds like the roll's")
+    func clampedWindow() {
+        #expect(BeatGrid.lines(clock: nil, window: 100, now: 100).count == 17)  // 32 s in 2 s steps
+        #expect(BeatGrid.lines(clock: nil, window: 0.5, now: 100).map(\.time) == [98, 99, 100])
+    }
 }
