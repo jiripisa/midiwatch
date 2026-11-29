@@ -450,4 +450,104 @@ struct PanelTests {
         rig.model.saveSettings()
         #expect(rig.store.load()[portA].isLogOpen && !rig.store.load()[portB].isLogOpen)
     }
+
+    // MARK: Filling
+
+    private func leftToRight(_ settings: inout AppSettings) {
+        for section in [SectionID.all, .channel(channel(0)), .channel(channel(1))] {
+            settings[portA][section].rollOpen = true
+            settings[portA][section].view = .leftToRight
+            settings[portA][section].isHidden = false
+        }
+    }
+
+    private func origin(_ rig: Rig, _ id: SectionID) throws -> Double {
+        let inputs = rig.model.rollInputs(try section(rig, id), of: try #require(rig.panel()))
+        return try #require(inputs.origin)
+    }
+
+    @Test("A roll begins with its section's first note; a pause, Stop and Start change nothing, Reset begins anew")
+    func origins() async throws {
+        let rig = Rig.running(leftToRight)
+        let first = mach_absolute_time() - hostTime(5)
+        try await rig.deliver([(noteOn(60), first), (noteOff(60), first + hostTime(1)), (noteOn(62, channel: 1), first + hostTime(2))])
+        rig.model.refresh()
+        #expect(try abs(origin(rig, one) - seconds(first)) < 1e-6)
+        #expect(try origin(rig, all) == origin(rig, one))
+        #expect(try abs(origin(rig, two) - seconds(first) - 2) < 1e-6, "each section has its own")
+        let before = try origin(rig, one)
+        try await rig.send(noteOn(64))
+        #expect(try origin(rig, one) == before)
+        rig.model.stop()
+        #expect(try origin(rig, one) == before)
+        rig.model.start()
+        try await rig.send(noteOn(65), noteOn(66, channel: 1))
+        #expect(try origin(rig, one) == before)
+        // A change of the view or the window, either.
+        rig.model.settings[portA][one].window = 32
+        rig.model.settings[portA][one].view = .rising
+        rig.model.settings[portA][one].view = .leftToRight
+        #expect(try origin(rig, one) == before)
+        rig.model.reset()
+        #expect(rig.panel() == nil)
+        try await rig.send(noteOn(60))
+        #expect(try origin(rig, one) > before + 4)
+    }
+
+    @Test("Mute keeps what is shown, unmute shows the truth")
+    func mutedOrigin() async throws {
+        let rig = Rig.running { leftToRight(&$0); $0[portA][.channel(channel(0))].isMuted = true }
+        let first = mach_absolute_time() - hostTime(3)
+        try await rig.deliver([(noteOn(60), first), (noteOn(62, channel: 1), mach_absolute_time())])
+        rig.model.refresh()
+        // Muted before its first note: there is none yet.
+        #expect(try !section(rig).hasNotes)
+        rig.model.settings[portA][one].isMuted = false
+        #expect(try abs(origin(rig, one) - seconds(first)) < 1e-6)
+        rig.model.settings[portA][one].isMuted = true
+        let frozen = rig.model.rollInputs(try section(rig), of: try #require(rig.panel()))
+        try await rig.send(noteOn(64))
+        let later = rig.model.rollInputs(try section(rig), of: try #require(rig.panel()))
+        #expect(later.origin == frozen.origin && later.now == frozen.now)
+    }
+
+    @Test("Without a note it begins now")
+    func noOrigin() async throws {
+        let rig = Rig.running(leftToRight)
+        try await rig.send(noteOff(60))
+        let inputs = rig.model.rollInputs(try section(rig), of: try #require(rig.panel()))
+        #expect(inputs.origin == inputs.now)
+    }
+
+    @Test("Left to right, a stopped roll does not scroll back before its first note; rising it does, to the oldest message")
+    func originScrollBack() async throws {
+        let rig = Rig.running(leftToRight)
+        let now = mach_absolute_time()
+        try await rig.deliver([(cc(1, 1), now - hostTime(100)), (noteOn(60), now - hostTime(50)), (noteOff(60), now - hostTime(49))])
+        rig.model.refresh()
+        rig.model.stop()
+        let section = try section(rig)
+        #expect(abs(section.scrollLimit - 42) < 1)
+        section.scroll(to: 1000)
+        let inputs = rig.model.rollInputs(section, of: try #require(rig.panel()))
+        #expect(try abs(inputs.shownNow - 8 - #require(inputs.origin)) < 0.001, "the first note is at the keys")
+        rig.model.settings[portA][one].view = .rising
+        #expect(abs(section.scrollLimit - 92) < 1)
+        rig.model.settings[portA][one].view = .leftToRight
+        rig.model.settings[portA][one].window = 32
+        #expect(abs(section.scrollLimit - 18) < 1)
+        #expect(section.scrollBack <= section.scrollLimit)
+    }
+
+    @Test("What fits has nothing to scroll back to")
+    func fitting() async throws {
+        let rig = Rig.running(leftToRight)
+        let now = mach_absolute_time()
+        try await rig.deliver([(cc(1, 1), now - hostTime(100)), (noteOn(60), now - hostTime(5)), (noteOff(60), now - hostTime(4))])
+        rig.model.refresh()
+        rig.model.stop()
+        #expect(try section(rig).scrollLimit == 0)
+        rig.model.settings[portA][one].window = 2
+        #expect(try abs(section(rig).scrollLimit - 3) < 0.5)
+    }
 }

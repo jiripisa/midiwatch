@@ -420,6 +420,31 @@ struct RollRendererTests {
         }
     }
 
+    /// A roll at a quarter and three quarters of its window, when it is full, and later.
+    @Test("filling pictures", .enabled(if: Pictures.directory != nil))
+    func fillingPictures() throws {
+        try FileManager.default.createDirectory(at: Pictures.directory!, withIntermediateDirectories: true)
+        let spans = (0..<40).map { i in
+            let start = 100 + 0.35 * Double(i)
+            return NoteSpan(
+                note: UInt8(60 + i * 5 % 17), channel: i % 3 == 0 ? channel2 : channel1, velocity: Double(i * 7 % 10 + 1) / 10, start: start,
+                end: start + 0.2 + Double(i % 4) * 0.2
+            )
+        }
+        for (name, now) in [("25", 102.0), ("75", 106), ("100", 108), ("150", 112)] {
+            var clock = ClockTracker()
+            clock.start(at: 95)
+            for tick in 0...Int((now - 95) * 48) { clock.tick(at: 95 + Double(tick) / 48) }
+            var inputs = inputs { $0.range = .automatic(PlayedOctaves(60...76)); $0.orientation = .leftToRight; $0.window = 8; $0.origin = 100 }
+            inputs.now = now
+            inputs.grid = clock
+            let played = spans.filter { $0.start <= now }.map { $0.end! > now ? NoteSpan(note: $0.note, channel: $0.channel, velocity: $0.velocity, start: $0.start) : $0 }
+            inputs.keys = played.filter { $0.end == nil }.map { sounding($0.note, $0.channel, $0.velocity) }
+            offscreen.image(RollScene(inputs, spans: played, size: CGSize(width: 598, height: 260), scale: 2))
+                .writePNG(Pictures.directory!.appending(path: "filling-\(name).png"))
+        }
+    }
+
     /// An octave of semitones that overlap, on one channel.
     @Test("semitone pictures", .enabled(if: Pictures.directory != nil), arguments: [1.0, 2.0], RollOrientation.allCases)
     func semitonePictures(scale: CGFloat, orientation: RollOrientation) throws {

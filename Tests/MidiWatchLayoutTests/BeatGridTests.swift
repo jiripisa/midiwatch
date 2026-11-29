@@ -59,4 +59,14 @@ struct BeatGridTests {
         #expect(BeatGrid.lines(clock: nil, window: 100, now: 100).count == 17)  // 32 s in 2 s steps
         #expect(BeatGrid.lines(clock: nil, window: 0.5, now: 100).map(\.time) == [98, 99, 100])
     }
+
+    @Test("a roll that fills has lines from its first note on only, up to now")
+    func origin() {
+        #expect(BeatGrid.lines(clock: nil, window: 8, now: 25.5, origin: 22.5).map(\.time) == [23, 24, 25])
+        #expect(BeatGrid.lines(clock: nil, window: 2, now: 25.5, origin: 22.5).map(\.time) == [24, 25])
+        #expect(BeatGrid.lines(clock: nil, window: 8, now: 25.5, origin: 26).isEmpty)
+        let clock = runningClock(until: 8)
+        #expect(BeatGrid.lines(clock: clock, window: 4, now: 8, origin: 6.9).map(\.time) == clock.beats(in: 6.9...8).map(\.time))
+        #expect(BeatGrid.lines(clock: clock, window: 4, now: 8, origin: 1) == BeatGrid.lines(clock: clock, window: 4, now: 8))
+    }
 }

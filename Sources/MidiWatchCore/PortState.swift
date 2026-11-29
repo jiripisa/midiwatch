@@ -50,6 +50,8 @@ public struct ChannelState: Sendable {
     public var seenKinds: Set<MessageKind> = []
     /// From the lowest to the highest note that was played; nil before the first one.
     public var playedNotes: ClosedRange<UInt8>?
+    /// When its first note began; nil before that.
+    public var firstNote: Double?
 
     public init() {}
 }
@@ -153,6 +155,7 @@ public struct PortState: Sendable {
             notes.noteOn(key, note, velocity: velocity.normalized, at: time)
             let played = channel.playedNotes ?? note...note
             channel.playedNotes = min(played.lowerBound, note)...max(played.upperBound, note)
+            channel.firstNote = min(channel.firstNote ?? time, time)
             channel.polyPressure[note] = nil
         case .noteOff(_, let note, _):
             notes.noteOff(key, note, at: time)

@@ -338,4 +338,28 @@ struct RollLabelsTests {
         #expect(BeatGrid.lines(clock: clock, window: 2, now: 11.5).map(\.beat) == [3, 4])
         #expect(BeatGrid.lines(clock: nil, window: 4, now: 4).allSatisfy { $0.beat == nil })
     }
+
+    @Test("in a roll that fills a beat number is between the first note and now, and stays where it is")
+    func fillingBeats() {
+        let keyboard = KeyboardLayout(range: 48...71, keyWidth: 10, orientation: .leftToRight), size = CGSize(width: 400, height: 260)
+        let layout = RollLayout(keyboard: keyboard, size: size, window: 8, origin: 20.2)
+        var clock = ClockTracker()
+        clock.start(at: 0)
+        for tick in 0...(48 * 40) { clock.tick(at: Double(tick) / 48) }
+        var places: [String: [CGFloat]] = [:]
+        for frame in 0..<480 {
+            let now = 20.2 + Double(frame) / 60
+            let lines = BeatGrid.lines(clock: clock, window: 8, now: now)
+            let labels = RollLabels.beats(lines, layout, now: now, in: CGRect(x: 60, y: 0, width: 400, height: 260))
+            for label in labels {
+                #expect(label.position.x >= 60 && label.position.x <= 60 + layout.offset(of: now, now: now) - 4 + 0.001)
+            }
+            let current = labels.map(\.position.x)
+            if let before = places["x"] {
+                #expect(current.count >= before.count && zip(current, before).allSatisfy { abs($0 - $1) < 0.001 }, "\(now)")
+            }
+            places["x"] = current
+        }
+        #expect((places["x"] ?? []).count >= 14)
+    }
 }

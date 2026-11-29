@@ -13,7 +13,7 @@ struct RollLabelSet: Equatable {
             beats = []
             return
         }
-        let layout = RollLayout(keyboard: frames.keyboard, size: roll.size, window: inputs.window)
+        let layout = RollLayout(keyboard: frames.keyboard, size: roll.size, window: inputs.window, origin: inputs.origin)
         let lines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: inputs.shownNow)
         beats = RollLabels.beats(lines, layout, now: inputs.shownNow, in: roll, names: RollLabels.octaves(frames))
     }

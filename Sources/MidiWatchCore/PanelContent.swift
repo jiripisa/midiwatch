@@ -100,6 +100,8 @@ public struct SectionContent: Equatable, Sendable {
     public let hasNotes: Bool
     /// From the lowest to the highest note that was played.
     public let playedNotes: ClosedRange<UInt8>?
+    /// When the first note began; nil when there was none.
+    public let firstNote: Double?
 
     /// `enabled` is the filter of the panel.
     public init(_ section: SectionID, _ port: PortSnapshot, enabled: Set<MessageKind>) {
@@ -125,6 +127,7 @@ public struct SectionContent: Equatable, Sendable {
             min(range?.lowerBound ?? played.lowerBound, played.lowerBound)
                 ... max(range?.upperBound ?? played.upperBound, played.upperBound)
         }
+        firstNote = !hasNotes ? nil : channels.compactMap(\.value.firstNote).min()
         keys = !hasNotes ? [] : port.notes.sounding(section.channel)
             .map { span in
                 let pressure = showsAftertouch ? port.channels[span.channel]?.polyPressure[span.note] : nil

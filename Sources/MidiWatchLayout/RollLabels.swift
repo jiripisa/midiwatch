@@ -176,7 +176,8 @@ public enum RollLabels {
 
     /// The beat numbers of grid lines, beside them; `frame` is where the roll lies. Crowded ones are thinned
     /// by their number, so that at a steady tempo one stays as long as its line is in view. Lines in seconds
-    /// have no number. Rising, a number comes when it is over the `names` in its way.
+    /// have no number. Rising, a number comes when it is over the `names` in its way. `lines` are those of
+    /// all the window, also where the roll does not reach them yet, so that the thinning does not depend on it.
     public static func beats(
         _ lines: [GridLine], _ layout: RollLayout, now: Double, in frame: CGRect, names: [OctaveName] = []
     ) -> [RollLabel] {
@@ -186,11 +187,11 @@ public enum RollLabels {
         let step = beatStep(lines, pointsPerSecond: (isRising ? layout.size.height : layout.size.width) / layout.window)
         let beats = lines.compactMap { line in
             line.beat.flatMap { number in
-                isShown(number, line.index, step: step)
+                isShown(number, line.index, step: step) && line.time >= layout.start(now: now)
                     ? (number: number, offset: layout.offset(of: line.time, now: now) + (isRising ? -beatGapRising : beatGap)) : nil
             }
         }
-        .filter { isRising ? $0.offset >= halfHeight && $0.offset <= lowest : $0.offset <= layout.size.width - halfWidth }
+        .filter { isRising ? $0.offset >= halfHeight && $0.offset <= lowest : $0.offset <= layout.offset(of: now, now: now) - halfWidth }
         // Where the tempo changes, or the beat before a Start, some may still collide: a bar stays, and the later one.
         var shown: [(number: Int, offset: CGFloat)] = []
         for beat in beats.reversed().filter({ $0.number == 1 }) + beats.reversed().filter({ $0.number != 1 })

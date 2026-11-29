@@ -618,4 +618,18 @@ struct PortStateTests {
         s.breakContinuity(at: 4)
         #expect(s.channels[key(0)]?.playedNotes == 48...64)
     }
+
+    @Test("A channel knows when its first note began; a note off alone, or a break, changes nothing")
+    func firstNote() {
+        var s = PortState()
+        s.apply(noteOff(10), seconds: 1)
+        s.apply(packet(0x2090_3C00), seconds: 1.5)
+        #expect(s.channels[key(0)]?.firstNote == nil)
+        s.apply(noteOn(60), seconds: 2)
+        s.apply(noteOn(62), seconds: 3)
+        s.apply(noteOn(100, channel: 1), seconds: 4)
+        s.breakContinuity(at: 5)
+        s.apply(noteOn(64), seconds: 6)
+        #expect(s.channels[key(0)]?.firstNote == 2 && s.channels[key(1)]?.firstNote == 4)
+    }
 }

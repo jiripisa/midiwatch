@@ -73,7 +73,9 @@ final class SectionModel: Identifiable {
         let isLive = isRunning && frozenTime == nil
         isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
         let newEnd = frozenTime?.now ?? now
-        scrollLimit = isLive ? 0 : ScrollBack.limit(now: newEnd, oldest: oldestTime, window: settings.window)
+        scrollLimit = isLive ? 0 : ScrollBack.limit(
+            now: newEnd, oldest: oldestTime, origin: settings.view == .leftToRight ? content.firstNote : nil, window: settings.window
+        )
         // It was another time.
         scroll(to: newEnd == end ? scrollBack : 0)
         end = newEnd

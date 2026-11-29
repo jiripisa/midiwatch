@@ -16,6 +16,8 @@ struct RollInputs: Sendable {
     /// The clock the grid follows; nil for seconds.
     var grid: ClockTracker?
     var now = 0.0
+    /// When the section's first note began: left to right, the roll fills from there.
+    var origin: Double?
     /// How many seconds before `now` the roll ends.
     var scrollBack = 0.0
     /// The light left, 1 for all. See `Theme.dimmed`.
@@ -102,6 +104,8 @@ struct RollScene: Equatable, Sendable {
     var gridLines: [RectInstance] = []
     /// Of what sounds now.
     var glow: [RectInstance] = []
+    /// Marks now while the roll fills.
+    var playhead: [RectInstance] = []
     /// Of octaves, in the roll or below the keys.
     var names: [RectInstance] = []
     var trails: [RectInstance] = []
@@ -113,7 +117,7 @@ struct RollScene: Equatable, Sendable {
     var blackKeys: [RectInstance] = []
     var litBlackKeys: [RectInstance] = []
 
-    var layers: [[RectInstance]] { [gridLines, glow, names, trails, whiteKeys, keyNames, litWhiteKeys, blackKeys, litBlackKeys] }
+    var layers: [[RectInstance]] { [gridLines, glow, names, trails, whiteKeys, keyNames, litWhiteKeys, blackKeys, litBlackKeys, playhead] }
 
     /// One draw call: a part of what `layers[layer]` shows.
     struct Pass: Equatable, Sendable {
@@ -127,9 +131,9 @@ struct RollScene: Equatable, Sendable {
         let part: Part
     }
 
-    /// In drawing order. The glow lies below all but the grid, so that it changes none of the colours.
+    /// In drawing order. The glow lies below all but the lines, so that it changes none of the colours.
     static let passes = [
-        Pass(layer: 0, part: .shape), Pass(layer: 1, part: .glow), Pass(layer: 2, part: .name), Pass(layer: 3, part: .shape),
+        Pass(layer: 0, part: .shape), Pass(layer: 9, part: .shape), Pass(layer: 1, part: .glow), Pass(layer: 2, part: .name), Pass(layer: 3, part: .shape),
         Pass(layer: 4, part: .shape), Pass(layer: 6, part: .shape), Pass(layer: 5, part: .name),
         Pass(layer: 7, part: .shape), Pass(layer: 8, part: .shape),
     ]
@@ -163,6 +167,7 @@ extension RollScene {
     private static let blackKeyRim: CGFloat = 1
     private static let lineWidth: CGFloat = 1
     private static let lineOpacity: Float = 0.25
+    private static let playheadOpacity: Float = 0.5
 
     /// The scene with the spans of the source.
     init(_ inputs: RollInputs, size: CGSize, scale: CGFloat) {
@@ -185,8 +190,8 @@ extension RollScene {
     private mutating func addRoll(_ inputs: RollInputs, _ spans: [NoteSpan], _ keyboard: KeyboardLayout, in frame: CGRect) {
         guard frame.width > 0, frame.height > 0 else { return }
         let now = inputs.shownNow
-        let layout = RollLayout(keyboard: keyboard, size: frame.size, window: inputs.window)
-        gridLines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: now).compactMap { line in
+        let layout = RollLayout(keyboard: keyboard, size: frame.size, window: inputs.window, origin: inputs.origin)
+        gridLines = BeatGrid.lines(clock: inputs.grid, window: layout.window, now: now, origin: layout.origin).compactMap { line in
             let offset = layout.offset(of: line.time, now: now) - Self.lineWidth / 2
             let rect = switch layout.orientation {
             case .rising: CGRect(x: 0, y: offset, width: frame.width, height: Self.lineWidth)
@@ -196,6 +201,14 @@ extension RollScene {
                 drawable: rect.offsetBy(dx: frame.minX, dy: frame.minY),
                 color: Theme.gridLine.linear * (Float(line.strength) * Self.lineOpacity)
             )
+        }
+        // Up to now.
+        var frame = frame
+        if layout.isFilling(now: now) {
+            let x = frame.minX + layout.offset(of: now, now: now)
+            let line = CGRect(x: x, y: frame.minY, width: Self.lineWidth, height: frame.height).intersection(frame)
+            if !line.isNull, let line = RectInstance(drawable: line, color: Theme.gridLine.linear * Self.playheadOpacity) { playhead = [line] }
+            frame.size.width = x - frame.minX
         }
         for trail in layout.trails(spans: spans, now: now) {
             let lane = trail.rect.offsetBy(dx: frame.minX, dy: frame.minY)

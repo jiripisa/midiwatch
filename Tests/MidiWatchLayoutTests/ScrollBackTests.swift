@@ -24,4 +24,13 @@ struct ScrollBackTests {
         #expect(ScrollBack.dragged(from: 10, by: -50, extent: 200, window: 8) == 8)
         #expect(ScrollBack.dragged(from: 10, by: 50, extent: 0, window: 8) == 10)
     }
+
+    @Test("It does not go back before the first note, nor before the oldest kept message")
+    func origin() {
+        #expect(ScrollBack.limit(now: 100, oldest: 40, origin: 60, window: 8) == 32)
+        #expect(ScrollBack.limit(now: 100, oldest: 60, origin: 40, window: 8) == 32)
+        #expect(ScrollBack.limit(now: 100, oldest: 10, origin: 95, window: 8) == 0, "all of it fits")
+        #expect(ScrollBack.limit(now: 100, oldest: 10, origin: 92, window: 8) == 0)
+        #expect(ScrollBack.limit(now: 100, oldest: nil, origin: 40, window: 8) == 0)
+    }
 }

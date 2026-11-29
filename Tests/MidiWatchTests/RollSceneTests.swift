@@ -383,7 +383,7 @@ struct RollSceneTests {
     func nameLayers() throws {
         let order = RollScene.passes.map { [$0.layer, Int($0.part.rawValue)] }
         func place(_ layer: Int, _ part: RollScene.Pass.Part = .shape) throws -> Int { try #require(order.firstIndex(of: [layer, Int(part.rawValue)])) }
-        // As in `layers`: glow 1, names 2, trails 3, white keys 4, names on keys 5, lit white keys 6, black keys 7.
+        // As in `layers`: glow 1, names 2, trails 3, white keys 4, names on keys 5, lit white keys 6, black keys 7; the playhead is last.
         #expect(try place(1, .glow) < place(2, .name) && place(2, .name) < place(3))
         #expect(try place(4) < place(6) && place(6) < place(5, .name) && place(5, .name) < place(7))
         let wide = RollScene(
@@ -404,5 +404,48 @@ struct RollSceneTests {
     func noSize(size: CGSize) {
         let scene = RollScene(inputs { $0.keys = [sounding(60)] }, spans: [span(60, 15, nil)], size: size, scale: 2)
         #expect(scene.layers.allSatisfy { $0.isEmpty })
+    }
+
+    // MARK: Filling
+
+    private func fillingScene(now: Double, _ spans: [NoteSpan], origin: Double? = 20, _ change: (inout RollInputs) -> Void = { _ in }) -> RollScene {
+        RollScene(
+            inputs { $0.orientation = .leftToRight; $0.now = now; $0.origin = origin; change(&$0) }, spans: spans,
+            size: CGSize(width: Self.keyLength + 100, height: 70), scale: 2
+        )
+    }
+
+    @Test("while a roll fills, a line marks now; nothing but that is beyond it, and nothing before the first note")
+    func playhead() throws {
+        let spans = [span(60, 20, 22), span(61, 21, nil), span(64, 23, nil)]
+        for now in [23.5, 25, 29.9] {
+            let scene = fillingScene(now: now, spans) { $0.keys = [sounding(61), sounding(64)] }
+            let nowX = Self.keyLength + (now - 20) * 10
+            let line = try #require(scene.playhead.first).rect
+            #expect(scene.playhead.count == 1 && line.width <= 1 && line.height == 70 && line.minX <= nowX + 0.001 && line.maxX >= nowX - 0.001)
+            #expect(scene.gridLines.allSatisfy { $0.rect.minX >= Self.keyLength - 0.6 && $0.rect.maxX <= nowX + 0.6 })
+            for instance in scene.trails {
+                #expect(instance.rect.minX >= Self.keyLength - 0.001 && instance.rect.maxX <= nowX + 0.001)
+            }
+            // The keys' own is at the keys.
+            for glow in scene.glow where glow.area.minX > Self.keyLength + 0.001 { #expect(glow.area.maxX <= nowX + 0.001) }
+        }
+        for now in [30.0, 31, 50] { #expect(fillingScene(now: now, spans).playhead.isEmpty) }
+    }
+
+    @Test("a full roll is as it was without a first note, and so is a rising one")
+    func fillingIsOver() {
+        let spans = [span(60, 20, 26), span(61, 28, nil)]
+        for now in [30.0, 33, 45] { #expect(fillingScene(now: now, spans) == fillingScene(now: now, spans, origin: nil)) }
+        for now in [20.0, 25, 45] {
+            #expect(scene(spans) { $0.now = now; $0.origin = 20 } == scene(spans) { $0.now = now })
+        }
+        // Closed, it is a keyboard.
+        #expect(fillingScene(now: 25, spans) { $0.isRollOpen = false }.playhead.isEmpty)
+    }
+
+    @Test("a roll that fills changes with each frame, also without notes, so that it goes on")
+    func fillingMoves() {
+        #expect(fillingScene(now: 25, []) != fillingScene(now: 25 + 1.0 / 60, []))
     }
 }

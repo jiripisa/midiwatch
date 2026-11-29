@@ -16,8 +16,8 @@ public struct TrailRect: Equatable, Sendable {
 /// Where the trails of a piano roll lie, in points, origin top left, y down.
 ///
 /// `size` is the roll area without the keys. Rising: the keys sit below it, `now` is its bottom edge and
-/// older is higher. Left to right: the keys sit to its left, `now` is its right edge and older is further
-/// left; low notes are at the bottom. Lanes are the extents of the keyboard's keys.
+/// older is higher. Left to right: the keys sit to its left, older is further left and low notes are at
+/// the bottom; `now` is its right edge, but with an `origin` the roll fills from the keys first. Lanes are the extents of the keyboard's keys.
 public struct RollLayout: Equatable, Sendable {
     public static let minimumTrailLength: CGFloat = 2
     public static let brightnessFloor = 0.2
@@ -28,12 +28,15 @@ public struct RollLayout: Equatable, Sendable {
     public let size: CGSize
     /// The seconds the roll spans, within 2...32.
     public let window: Double
+    /// Where a roll left to right begins; until `window` seconds after that it fills. Always nil when rising.
+    public let origin: Double?
 
     /// The keyboard lies along all of the roll.
-    public init(keyboard: KeyboardLayout, size: CGSize, window: Double) {
+    public init(keyboard: KeyboardLayout, size: CGSize, window: Double, origin: Double? = nil) {
         self.keyboard = keyboard
         self.size = size
         self.window = Self.clamped(window)
+        self.origin = keyboard.orientation == .leftToRight ? origin : nil
     }
 
     public var orientation: RollOrientation { keyboard.orientation }
@@ -44,9 +47,21 @@ public struct RollLayout: Equatable, Sendable {
         return min(max(window, 2), 32)
     }
 
+    /// The oldest time in the roll.
+    public func start(now: Double) -> Double { Self.start(now: now, window: window, origin: origin) }
+
+    static func start(now: Double, window: Double, origin: Double?) -> Double {
+        guard let origin else { return now - window }
+        return max(min(origin, now), now - window)
+    }
+
+    /// `now` has not reached the far edge yet.
+    public func isFilling(now: Double) -> Bool { origin.map { now - window < $0 } ?? false }
+
     /// Where a time lies: its y when rising, its x left to right.
     public func offset(of time: Double, now: Double) -> CGFloat {
         let extent = orientation == .rising ? size.height : size.width
+        if isFilling(now: now) { return CGFloat(time - start(now: now)) * extent / CGFloat(window) }
         return extent - CGFloat(now - time) * extent / CGFloat(window)
     }
 
@@ -155,7 +170,9 @@ public struct RollLayout: Equatable, Sendable {
         case .rising:
             rect = CGRect(x: key.minX, y: size.height - far, width: key.width, height: far - near)
         case .leftToRight:
-            rect = CGRect(x: size.width - far, y: key.minY, width: far - near, height: key.height)
+            // What only just began is not under the keys.
+            let x = max(offset(of: now, now: now) - far, 0)
+            rect = CGRect(x: x, y: key.minY, width: far - near, height: key.height)
         }
         return TrailRect(rect: rect, note: span.note, channel: span.channel,
                          brightness: Self.brightness(velocity: span.velocity), isHeld: span.end == nil)

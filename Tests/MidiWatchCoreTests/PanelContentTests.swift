@@ -87,6 +87,9 @@ struct PanelContentTests {
         #expect(all.indicators.map(\.channel) == [key(0), key(1)])
         #expect(all.indicators[1].pressure?.raw == 9 && all.indicators[1].program == 5)
         #expect(all.keys.map(\.channel) == [key(0), key(1)] && all.keys.map(\.note) == [60, 60])
+        let first = shown.channels.compactMapValues(\.firstNote)
+        #expect(one.firstNote == first[key(0)] && all.firstNote == first.values.min() && all.firstNote != one.firstNote)
+        #expect(SectionContent(.all, shown, enabled: [.controllers]).firstNote == nil)
         #expect(all.playedNotes == 40...60 && shown.lastActivity(of: .all) == 11)
     }
 

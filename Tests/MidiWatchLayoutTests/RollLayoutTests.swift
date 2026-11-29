@@ -293,4 +293,72 @@ struct RollLayoutTests {
         let span = NoteSpan(note: 60, channel: ch0, velocity: 1, start: 11, end: nil)
         #expect(rising().trails(spans: [span], now: 10).isEmpty)
     }
+
+    // MARK: Filling
+
+    /// 10 points per second; the first note was at 20 s.
+    private func filling(_ orientation: RollOrientation = .leftToRight, window: Double = 10, origin: Double? = 20) -> RollLayout {
+        RollLayout(
+            keyboard: KeyboardLayout(range: 60...71, keyWidth: 10, orientation: orientation),
+            size: orientation == .rising ? CGSize(width: 70, height: 100) : CGSize(width: 100, height: 70), window: window, origin: origin
+        )
+    }
+
+    @Test("left to right, the first note is at the keys and now moves away from them, until the window is full")
+    func fillingOffsets() {
+        let layout = filling()
+        #expect(layout.start(now: 20) == 20 && layout.offset(of: 20, now: 20) == 0)
+        #expect(layout.offset(of: 20, now: 25) == 0 && layout.offset(of: 25, now: 25) == 50 && layout.offset(of: 22, now: 25) == 20)
+        #expect(layout.isFilling(now: 25) && layout.isFilling(now: 29.9) && !layout.isFilling(now: 30) && !layout.isFilling(now: 40))
+        // Both formulas agree at the change.
+        #expect(layout.offset(of: 30, now: 30) == 100 && layout.offset(of: 20, now: 30) == 0)
+        #expect(layout.offset(of: 35, now: 35) == 100 && layout.offset(of: 30, now: 35) == 50 && layout.start(now: 35) == 25)
+        // An origin that is not there yet.
+        #expect(layout.start(now: 19) == 19 && layout.offset(of: 19, now: 19) == 0)
+    }
+
+    @Test("nothing jumps at the change from filling to scrolling")
+    func noJump() {
+        let layout = filling()
+        for time in [20.0, 24, 29] {
+            var before = layout.offset(of: time, now: 28)
+            for frame in 1...240 {
+                let offset = layout.offset(of: time, now: 28 + Double(frame) / 60)
+                #expect(abs(offset - before) <= 10.0 / 60 + 1e-9)
+                before = offset
+            }
+        }
+    }
+
+    @Test("trails lie from the first note on; a held one grows at now")
+    func fillingTrails() {
+        let spans = [
+            NoteSpan(note: 60, channel: ch0, velocity: 1, start: 20, end: 22), NoteSpan(note: 64, channel: ch0, velocity: 1, start: 23, end: nil),
+        ]
+        let t = filling().trails(spans: spans, now: 25)
+        #expect(t[0].rect.minX == 0 && t[0].rect.width == 20 && t[1].rect.minX == 30 && t[1].rect.maxX == 50)
+        // Scrolling it is the same as without an origin.
+        for now in [30.0, 30.5, 33, 100] {
+            #expect(filling().trails(spans: spans, now: now) == filling(origin: nil).trails(spans: spans, now: now))
+        }
+        // A note that only just began does not lie under the keys.
+        let first = filling().trails(spans: [NoteSpan(note: 60, channel: ch0, velocity: 1, start: 20, end: nil)], now: 20.01)[0].rect
+        #expect(first.minX == 0 && first.width == 2)
+    }
+
+    @Test("another window keeps the rule")
+    func fillingWindows() {
+        #expect(filling(window: 4).offset(of: 25, now: 25) == 100 && filling(window: 4).start(now: 25) == 21)
+        #expect(filling(window: 20).offset(of: 25, now: 25) == 25 && filling(window: 20).start(now: 25) == 20)
+    }
+
+    @Test("rising takes no notice of the first note")
+    func risingOrigin() {
+        let spans = [NoteSpan(note: 60, channel: ch0, velocity: 1, start: 20, end: 22)]
+        for now in [20.0, 23, 29, 40] {
+            #expect(filling(.rising).trails(spans: spans, now: now) == filling(.rising, origin: nil).trails(spans: spans, now: now))
+            #expect(filling(.rising).start(now: now) == now - 10 && !filling(.rising).isFilling(now: now))
+            #expect(filling(.rising).offset(of: now, now: now) == 100)
+        }
+    }
 }

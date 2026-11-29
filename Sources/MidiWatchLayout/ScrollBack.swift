@@ -3,10 +3,11 @@ import CoreGraphics
 /// How far a stopped or muted roll is scrolled back, in seconds before its end.
 public enum ScrollBack {
 
-    /// The most: then the window begins with the oldest kept message. `oldest` is its time, nil for none.
-    public static func limit(now: Double, oldest: Double?, window: Double) -> Double {
+    /// The most: then the window begins with the oldest kept message, or with the roll's origin if that is
+    /// later. `oldest` is the message's time, nil for none.
+    public static func limit(now: Double, oldest: Double?, origin: Double? = nil, window: Double) -> Double {
         guard let oldest else { return 0 }
-        return max(0, now - RollLayout.clamped(window) - oldest)
+        return max(0, now - RollLayout.clamped(window) - max(oldest, origin ?? oldest))
     }
 
     public static func clamped(_ offset: Double, limit: Double) -> Double {
