@@ -49,12 +49,12 @@ struct KeyboardLayoutTests {
         #expect(k.rect(for: 72) == .zero)
     }
 
-    @Test("vertical keys span the height with low notes at the bottom and black keys on the right")
+    @Test("vertical keys span the height with low notes at the bottom and black keys at the left edge")
     func vertical() {
         let k = KeyboardLayout(range: 60...71, size: CGSize(width: 100, height: 70), orientation: .leftToRight)
         #expect(k.rect(for: 60) == CGRect(x: 0, y: 60, width: 100, height: 10))
         #expect(k.rect(for: 71) == CGRect(x: 0, y: 0, width: 100, height: 10))
-        #expect(k.rect(for: 61) == CGRect(x: 38, y: 57, width: 62, height: 6))
+        #expect(k.rect(for: 61) == CGRect(x: 0, y: 57, width: 62, height: 6))
     }
 
     @Test("the 88 and 128 key ranges")

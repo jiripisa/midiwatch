@@ -80,7 +80,7 @@ public struct KeyboardLayout: Equatable, Sendable {
             return CGRect(x: along, y: 0, width: length, height: black ? size.height * Self.blackLength : size.height)
         case .leftToRight:
             let across = black ? size.width * Self.blackLength : size.width
-            return CGRect(x: size.width - across, y: size.height - along - length, width: across, height: length)
+            return CGRect(x: 0, y: size.height - along - length, width: across, height: length)
         }
     }
 
