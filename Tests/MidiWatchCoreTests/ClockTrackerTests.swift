@@ -423,21 +423,43 @@ struct ClockTrackerTests {
         for (time, bpm) in shown where time > 3 {
             let bpm = bpm ?? 0
             let isOld = abs(bpm - before) < 0.3, isNew = abs(bpm - after) < 0.3
-            #expect(time < 10 ? isOld : time > 10 + 2 * 60 / after ? isNew : isOld || isNew, "\(bpm) at \(time) s")
+            // From ten ticks at first, so less exact.
+            let isNearly = isOld || abs(bpm - after) < 2
+            #expect(time < 10 ? isOld : time > 10 + 2 * 60 / after ? isNew : isNearly, "\(bpm) at \(time) s")
         }
         #expect(abs((shown.last?.bpm ?? 0) - after) < 0.1001)
     }
 
-    @Test("a slow ramp is followed")
-    func tempoRamp() {
-        var c = ClockTracker()
-        // 120 to 140 in 40 s.
-        let tempo: (Double) -> Double = { 120 + min(max($0 - 10, 0), 40) / 2 }
-        let shown = shown(grid: 0.001, jitter: 0.0003, seconds: 60, into: &c, tempo: tempo)
-        for (time, bpm) in shown where time > 3 {
-            #expect(abs((bpm ?? 0) - tempo(time)) < 1, "\(bpm ?? 0) at \(time) s")
+    struct Ramp: Sendable, CustomTestStringConvertible {
+        let from: Double, to: Double, rate: Double, grid: Double, jitter: Double
+        var testDescription: String { "\(from) to \(to) at \(rate) BPM/s, \(grid * 1000) ms grid, \(jitter * 1000) ms jitter" }
+    }
+
+    nonisolated static let ramps = [(120.0, 140.0, 0.5), (140, 120, 0.5), (120, 160, 2), (160, 120, 2), (120, 180, 6), (180, 90, 6),
+                                    (60, 180, 15), (180, 60, 15), (120, 180, 3), (120, 60, 7.5)].flatMap { from, to, rate in
+        [(0.001, 0.0003), (0.000125, 0.0005), (0.001, 0), (0.000125, 0)].map {
+            Ramp(from: from, to: to, rate: rate, grid: $0, jitter: $1)
         }
-        #expect(abs((shown.last?.bpm ?? 0) - 140) < 0.1001)
+    }
+
+    @Test("a ramp is followed: at most 1.2 beats behind, never at a standstill, and right soon after it", arguments: ramps)
+    func tempoRamp(_ ramp: Ramp) {
+        var c = ClockTracker()
+        let length = abs(ramp.to - ramp.from) / ramp.rate, sign = ramp.to > ramp.from ? 1.0 : -1
+        let tempo: (Double) -> Double = { ramp.from + sign * ramp.rate * min(max($0 - 10, 0), length) }
+        let shown = shown(grid: ramp.grid, jitter: ramp.jitter, seconds: 20 + length, into: &c, tempo: tempo)
+        // What a shown value differs by anyway: 0.05 by rounding, 0.08 to stay steady, and the measured noise.
+        let tolerance = ramp.rate < 15 ? 0.35 : 0.6
+        var worst = 0.0, value: Double?, since = 0.0, standstill = 0.0
+        for (time, bpm) in shown {
+            if bpm != value { (value, since) = (bpm, time) }
+            if time > 10, time <= 10 + length {
+                worst = max(worst, abs((bpm ?? 0) - tempo(time)) - 1.2 * 60 / tempo(time) * ramp.rate)
+            }
+            if time > 11, time <= 10 + length { standstill = max(standstill, time - since) }
+            if time > 10 + length + 4 * 60 / ramp.to { #expect(abs((bpm ?? 0) - ramp.to) < 0.1001, "\(bpm ?? 0) at \(time) s") }
+        }
+        #expect(worst < tolerance && standstill < 1, "\(worst) BPM beyond, unchanged for \(standstill) s")
     }
 
     @Test("ticks that fail to come for less than a second, or a late one, do not skew the tempo")
@@ -458,6 +480,24 @@ struct ClockTrackerTests {
         }
     }
 
+    @Test("dropped ticks do not skew the tempo", arguments: [1, 2, 5, 12, 23])
+    func droppedTicks(count: Int) {
+        var c = ClockTracker()
+        var time = feed(&c, bpm: 128, ticks: 200, from: 0)
+        for _ in 0..<3 {
+            time = feed(&c, bpm: 128, ticks: 120, from: time + Double(count) * 60 / (128 * 24))
+            #expect(c.shownBPM(now: time) == 128)
+        }
+        var rng = SeededRandom(state: 5)
+        var last = time
+        for tick in 0..<400 where tick % 100 >= count {
+            last = time + Double(tick) * 60 / (128 * 24) + (rng.next() * 2 - 1) * 0.0005
+            c.tick(at: last)
+            #expect(abs((c.shownBPM(now: last) ?? 0) - 128) < 1)
+        }
+        #expect(abs((c.shownBPM(now: last) ?? 0) - 128) < 0.3)
+    }
+
     @Test("ticks held up and then sent at once do not skew the tempo for long")
     func heldUpTicks() {
         var c = ClockTracker()
@@ -468,7 +508,7 @@ struct ClockTrackerTests {
                 // The last four come with the fifth.
                 let time = t + Double(max(tick, 4)) * interval
                 c.tick(at: time)
-                #expect(abs((c.shownBPM(now: time) ?? 0) - 120) < 1, "\(tick)")
+                #expect(abs((c.shownBPM(now: time) ?? 0) - 120) < 0.1001, "\(tick)")
             }
             t += 96 * interval
         }

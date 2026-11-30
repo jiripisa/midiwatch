@@ -15,12 +15,18 @@ public struct ClockTracker: Sendable {
     /// The tempo is that of the line through the ticks of the last four beats. It needs one beat.
     static let bpmWindowTicks = 4 * ticksPerBeat + 1
     static let bpmMinimumTicks = ticksPerBeat + 1
-    /// That many ticks in a row off the line of those before them, by more than that part of its
-    /// interval and to one side, have another tempo, or came after others failed to come.
-    static let breakTicks = 6
-    static let breakDistance = 0.25
-    /// The line that a break is seen against needs so many.
-    static let lineTicks = 12
+    /// A tick farther off the line than that part of its interval is held back. That many in a row have
+    /// another tempo, or came after others failed to come: they begin a new window. Fewer were held up on
+    /// their way, and the next one is on the line again; four at once still leave room.
+    static let maximumHeld = 6
+    static let heldDistance = 0.25
+    /// What a window that began so needs for a tempo.
+    static let resumedTicks = 10
+    /// In seconds: a line whose middle is farther than that off its ends is the bend of a changing tempo. A
+    /// steady clock's jitter of 1 ms, averaged over a third of the window, makes less.
+    static let maximumBend = 0.001
+    /// A shorter interval is no tempo but ticks that came at once.
+    static let minimumInterval = 0.0025
     /// The shown tempo stays until the measured one is farther from it. More than half of the 0.1 it is
     /// rounded to, or it would flicker at a tempo halfway between two such values.
     static let shownTolerance = 0.08
@@ -54,6 +60,9 @@ public struct ClockTracker: Sendable {
 
     // Tempo. While a new window fills, `tempo` is the one before.
     private var window: [Double] = []
+    /// Ticks off the line, until more of them show what they are.
+    private var held: [Double] = []
+    private var neededTicks = ClockTracker.bpmMinimumTicks
     private var lastTick: Double?
     private var tempo: Double?
     private var shownTempo: Double?
@@ -97,7 +106,7 @@ public struct ClockTracker: Sendable {
 
     public mutating func tick(at time: Double) {
         if let last = lastTick, time - last > Self.runningTimeout {
-            window.removeAll(keepingCapacity: true)
+            restartWindow()
             tempo = nil
             shownTempo = nil
         }
@@ -116,7 +125,7 @@ public struct ClockTracker: Sendable {
     }
 
     public mutating func start(at time: Double) {
-        if transport != .playing { window.removeAll(keepingCapacity: true) }
+        if transport != .playing { restartWindow() }
         transport = .playing
         positionKnown = true
         positionBar = 0
@@ -186,36 +195,63 @@ public struct ClockTracker: Sendable {
 
     // MARK: Internals
 
+    private mutating func restartWindow() {
+        window.removeAll(keepingCapacity: true)
+        held.removeAll(keepingCapacity: true)
+        neededTicks = Self.bpmMinimumTicks
+    }
+
+    /// Four beats are for a steady clock. While its line does not fit, the window gets shorter, down to one
+    /// beat, and then longer again.
     private mutating func measureTempo(_ time: Double) {
-        window.append(time)
-        if window.count > Self.bpmWindowTicks { window.removeFirst() }
-        let isOff = endsOffLine()
-        if isOff.all { window.removeFirst(window.count - Self.breakTicks) }
-        // The last tick alone must not bend the line.
-        guard !isOff.last, window.count >= Self.bpmMinimumTicks else { return }
-        let interval = Self.line(window[...]).slope
-        guard interval > 0 else { return }
+        guard takeIn(time) else { return }
+        if window.count > Self.bpmWindowTicks { window.removeFirst(window.count - Self.bpmWindowTicks) }
+        while window.count > Self.bpmMinimumTicks, bend() > Self.maximumBend { window.removeFirst() }
+        guard window.count >= neededTicks else { return }
+        let interval = Self.line(window).slope
+        guard interval > Self.minimumInterval else { return }
         let new = 60 / (Double(Self.ticksPerBeat) * interval)
         tempo = new
         if let shown = shownTempo, abs(new - shown) <= Self.shownTolerance { return }
         shownTempo = (new * 10).rounded() / 10
     }
 
-    /// Whether the last tick, and all the last ones, are off the line of those before; see `breakTicks`.
-    private func endsOffLine() -> (last: Bool, all: Bool) {
-        let count = window.count - Self.breakTicks
-        guard count >= Self.lineTicks, let first = window.first, let last = window.last else { return (false, false) }
-        let line = Self.line(window[..<count])
-        func offset(_ index: Int) -> Double { window[index] - first - line.start - line.slope * Double(index) }
-        let distance = line.slope * Self.breakDistance
-        let side = offset(window.count - 1)
-        guard last > first, abs(side) > distance else { return (false, false) }
-        return (true, (count..<window.count).allSatisfy { offset($0) * (side < 0 ? -1 : 1) > distance })
+    /// Puts a tick into the window; false while it is held back.
+    private mutating func takeIn(_ time: Double) -> Bool {
+        guard window.count >= Self.maximumHeld, let first = window.first else {
+            window.append(time)
+            return true
+        }
+        let line = Self.line(window)
+        func expected(_ index: Int) -> Double { first + line.start + line.slope * Double(index) }
+        if abs(time - expected(window.count + held.count)) <= line.slope * Self.heldDistance {
+            // The held ones were late: they count where they belong.
+            for _ in held { window.append(expected(window.count)) }
+            held.removeAll(keepingCapacity: true)
+            window.append(time)
+            return true
+        }
+        held.append(time)
+        guard held.count >= Self.maximumHeld else { return false }
+        swap(&window, &held)
+        held.removeAll(keepingCapacity: true)
+        neededTicks = Self.resumedTicks
+        return true
+    }
+
+    /// How far the middle of the window is off the middle between its ends, each a third.
+    private func bend() -> Double {
+        let count = window.count, part = count / 3 - (count - count / 3) % 2, middle = (count - part) / 2
+        guard part > 0, let first = window.first else { return 0 }
+        func mean(from start: Int) -> Double {
+            window[start..<start + part].reduce(0) { $0 + ($1 - first) } / Double(part)
+        }
+        return abs(mean(from: 0) - 2 * mean(from: middle) + mean(from: count - part))
     }
 
     /// By least squares: the interval of the ticks, and the time of the first one on the line, counted
     /// from that of the first tick.
-    private static func line(_ ticks: ArraySlice<Double>) -> (slope: Double, start: Double) {
+    private static func line(_ ticks: [Double]) -> (slope: Double, start: Double) {
         guard let first = ticks.first, ticks.count > 1 else { return (0, 0) }
         let count = Double(ticks.count), middle = (count - 1) / 2
         var sum = 0.0, product = 0.0, index = 0.0
