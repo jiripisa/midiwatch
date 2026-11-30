@@ -5,7 +5,7 @@
 - Monitor any number of MIDI ports at once, real and virtual, MIDI 1.0 and 2.0. Nothing is sent.
 - Panels appear with a port's first message and can be muted, hidden and filtered by message type.
 - Sections for each channel and for all channels together, with lit keys in the proportions of a real piano.
-- Piano rolls with crisp trails, upwards or left to right, over 2 to 32 s, with a beat grid from the main clock. Left to right, the roll fills from the keys and scrolls once it is full.
+- Piano rolls with sharp-edged trails, upwards or left to right, over 2 to 32 s, with a beat grid from the main clock. Left to right, the roll fills from the keys and scrolls once it is full.
 - Knobs for controllers, NRPN and RPN, which you can name; indicators for pitch bend, aftertouch and program change.
 - A steady tempo, measured over four beats, beat lamp and transport of each clock.
 - A log of each port with the raw messages behind composed lines, SysEx content, and the names of system messages.

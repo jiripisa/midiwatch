@@ -95,16 +95,16 @@
           <dd>Posouvá plochu k panelu, kde se právě něco stalo, viz
           <a href="#follow">Follow activity</a>.</dd>
           <dt><span class="n">4</span>Clock</dt>
-          <dd>Vybírá hodiny, podle kterých jde mřížka všech piano rollů, viz
-          <a href="#main-clock">Hlavní hodiny</a>. Když se do úzkého okna nevejde, najdete ho na
-          liště pod tlačítkem <span class="ui">»</span>.</dd>
+          <dd>Vybírá hodiny, kterými se řídí mřížka všech piano rollů, viz
+          <a href="#main-clock">Hlavní hodiny</a>. </dd>
           <dt><span class="n">5</span>Panel</dt>
           <dd>Jeden panel je jeden MIDI port. Panely jsou ve sloupcích v pořadí, v jakém se jejich
           porty poprvé ozvaly, a v tom pořadí zůstávají; když se nevejdou, plocha se posouvá. Panel se sám nikdy nepřesune
-          ani nezmenší jen proto, že je port potichu. Skrytím nebo zobrazením panelu se mezera zavře nebo otevře.</dd>
+          ani nezmenší jen proto, že je port potichu. Když nějaký skryjete nebo zobrazíte,
+          ostatní se přisunou nebo mu udělají místo.</dd>
           <dt><span class="n">6</span>Pruhy</dt>
           <dd>Každý skrytý panel je pruh dole v okně, s kontrolkou aktivity. Kliknutím panel zase
-          zobrazíte. Víc než tři řady pruhů se posouvají.</dd>
+          zobrazíte. Když je řad pruhů víc než tři, dají se posouvat.</dd>
         </dl>
         <p>Zavřením okna se MidiWatch ukončí.</p>
       </section>
@@ -131,13 +131,14 @@
           Trojúhelníkem vedle se porty zařízení sbalí.</dd>
           <dt><span class="n">2</span>Políčko portu</dt>
           <dd>Vybere port ke sledování. Výběr můžete měnit i za běhu.
-          Když výběr portu zrušíte, zmizí jeho panel i to, co port přijal.</dd>
+          Když výběr portu zrušíte, jeho panel zmizí. Pokud sledování běží, hned zmizí i to, co port přijal;
+          pokud je zastavené, až s dalším stiskem Start: když port vyberete dřív, panel se vrátí.</dd>
           <dt><span class="n">3</span>Jméno</dt>
           <dd>Dvojím kliknutím dáte portu vlastní jméno; <kbd>Return</kbd> ho potvrdí,
           <kbd>Esc</kbd> nechá původní. Totéž je v místní nabídce
           (<span class="ui">Rename…</span>), kde je i <span class="ui">Use Original Name</span>. Prázdné jméno
-          vrátí původní. Jména patří k portu a pamatují se. Podržte ukazatel
-          nad přejmenovaným portem a uvidíte jeho původní jméno.</dd>
+          vrátí původní. Jména patří k portu a pamatují se. Najeďte na přejmenovaný port ukazatelem a uvidíte jeho
+          původní jméno.</dd>
           <dt><span class="n">4</span>Varování</dt>
           <dd>Žlutý trojúhelník znamená <b>Not connected</b> (nepřipojeno); oranžové číslo, třeba
           <span class="ui">12 lost</span>, je počet ztracených zpráv. Viz <a href="#trouble">Řešení potíží</a>.</dd>
@@ -148,7 +149,7 @@
           <dd>Stejný <a href="#filter">filtr</a> jako v panelu; zelený, když je něco odfiltrováno. Je i tady,
           protože port, jehož všechny zprávy jsou odfiltrované, nemá panel.</dd>
         </dl>
-        <p>Ztmavený port je offline: jeho zařízení tu není. Vybraný port zůstává v seznamu, i když tu není,
+        <p>Zašedlý port je offline: jeho zařízení je pryč. Vybraný port zůstává v seznamu i tehdy,
         abyste mohli jeho výběr zrušit.</p>
       </section>
 
@@ -156,21 +157,22 @@
         <h2>Start, Stop a Reset</h2>
         <dl class="controls">
           <dt>Start (<kbd>⌘</kbd> <kbd>Return</kbd>)</dt>
-          <dd>Připojí vybrané porty a ukazuje, co posílají. Po Stop pokračuje ve stejných
+          <dd>Připojí vybrané porty a ukazuje, co posílají. Po zastavení pokračuje ve stejných
           panelech a log označí mezeru řádkem <span class="ui">Interruption</span>.</dd>
           <dt>Stop (<kbd>⌘</kbd> <kbd>Return</kbd>)</dt>
-          <dd>Zmrazí plochu a ukončí znějící noty. Do dalšího Start se nic nepřijímá.
+          <dd>Zmrazí plochu a ukončí znějící noty. Do dalšího stisku Start se nic nepřijímá.
           Piano rolly teď můžete posouvat zpět.</dd>
           <dt>Reset (<kbd>⌘</kbd> <kbd>R</kbd>)</dt>
           <dd>Vyprázdní plochu, logy a počty ztracených zpráv. Pokud sledování běželo, běží dál
-          a každý panel se vrátí s další zprávou svého portu. Jména, filtry a všechna ostatní nastavení zůstanou.</dd>
+          a každý panel se vrátí s další zprávou svého portu. Jména, filtry a všechna ostatní nastavení zůstanou.
+          Když není co vynulovat, tlačítko je neaktivní.</dd>
         </dl>
-        <p>Během sledování MidiWatch přijímá z vybraných portů všechno, ať je zobrazeno cokoli.
+        <p>Během sledování MidiWatch přijímá z vybraných portů všechno bez ohledu na to, co je zrovna vidět.
         Mute, Hide a filtr mění jen to, co vidíte:</p>
         <dl class="controls">
           <dt>Mute (ztlumit)</dt>
-          <dd>Panel nebo sekce zůstane ztmavená tak, jak v té chvíli je, a log ztlumeného panelu také. Zprávy se přijímají
-          dál; po zrušení jsou klávesy, knoflíky i log hned správně. Ztlumený piano roll lze posouvat zpět.</dd>
+          <dd>Panel nebo sekce ztmavne a zůstane tak, jak v té chvíli je. Ztlumený panel zastaví i svůj log,
+          ztlumená sekce ne. Zprávy se přijímají dál; po zrušení ztlumení je hned všechno správně. Ztlumený piano roll lze posouvat zpět.</dd>
           <dt>Hide (skrýt)</dt>
           <dd>Z panelu nebo sekce se stane pruh s kontrolkou aktivity. Za ním všechno běží dál.</dd>
           <dt>Filtr</dt>
@@ -200,9 +202,9 @@
           a po změně tempa se může měřit za kratší úsek. Pro kontrolky pruhů a pro Follow activity
           se hodiny nepočítají jako aktivita, protože nikdy nekončí.</dd>
           <dt><span class="n">3</span>Transport</dt>
-          <dd>Svítí Play nebo Stop, podle toho, co přišlo naposledy; Continue bíle problikne Play. Číslo je
-          pozice ve skladbě jako takt a doba. Známá je po Start nebo po Song Position;
-          počítá se se 4/4.</dd>
+          <dd>Svítí Play nebo Stop, podle toho, co přišlo naposledy; při Continue Play bíle problikne. Číslo je
+          pozice ve skladbě jako takt a doba. Známá je po zprávě Start nebo Song Position;
+          předpokládá se takt 4/4.</dd>
         </dl>
         <figure class="fig" style="max-width:26rem">
           <div class="view" style="--iw:1760;--ih:1006;--zx:80;--zy:0;--zw:20;--zh:18">
@@ -263,9 +265,9 @@
           <dt><span class="n">2</span>Direction of the roll (směr piano rollu)</dt>
           <dd><span class="ui">Rising</span> (vzhůru) nebo <span class="ui">Left to right</span> (zleva doprava).</dd>
           <dt><span class="n">3</span>Time window (časové okno)</dt>
-          <dd>Kolik piano roll zabírá: 2, 4, 8, 16 nebo 32 sekund.</dd>
+          <dd>Kolik času piano roll ukazuje: 2, 4, 8, 16 nebo 32 sekund.</dd>
           <dt><span class="n">4</span>Key range (rozsah kláves)</dt>
-          <dd><span class="ui">Auto</span>, <span class="ui">88 keys</span> nebo
+          <dd><span class="ui">Auto (what is played)</span>, <span class="ui">88 keys</span> nebo
           <span class="ui">All 128 keys</span>, viz <a href="#keyboard">Klaviatura</a>.</dd>
           <dt><span class="n">5</span>Mute</dt>
           <dd>Zmrazí jen tuto sekci.</dd>
@@ -283,9 +285,9 @@
         <p>Znějící klávesy svítí barvou svého kanálu, tím jasněji, čím větší je velocity;
         polyfonní aftertouch mění jas, dokud klávesa zní. Klávesy mají poměry skutečného klavíru.
         C4 je nota 60, střední C.</p>
-        <p>S <span class="ui">Auto</span> ukazuje klaviatura celé oktávy kolem toho, co se hrálo, a to tolik,
-        aby žádná klávesa nebyla moc dlouhá. Když hrajete mimo ni, zvětší se, a během hraní se
-        nezmenšuje. Reset začne znovu.</p>
+        <p>S volbou <span class="ui">Auto (what is played)</span>, tedy podle toho, co se hraje, ukazuje klaviatura celé
+        oktávy kolem zahraných not: aspoň dvě a podle šířky tolik dalších, aby žádná klávesa nebyla moc dlouhá.
+        Když hrajete mimo ni, zvětší se, a během hraní se nezmenšuje. Po Resetu začíná znovu.</p>
         <p>Note on s velocity 0 je v MIDI 1.0 note off a tak se i ukazuje. All Sound Off (CC 120)
         a All Notes Off (CC 123) ukončí noty svého kanálu. Sustain pedál (CC 64) noty
         neprodlužuje: vidíte klávesy, ne zvuk.</p>
@@ -298,15 +300,15 @@
         <h3>Zleva doprava (Left to right)</h3>
         <figure class="fig">
           <div class="view" style="--iw:1760;--ih:1006">
-            <img src="../assets/manual/panel.png" alt="Plnící se piano roll zleva doprava s čárou přítomnosti uprostřed">
+            <img src="../assets/manual/panel.png" alt="Plnící se piano roll zleva doprava s čárou „teď“ uprostřed">
             <span class="mark" style="--x:55.2;--y:20.2;--w:2.2;--h:53.2"><b>1</b></span>
-            <span class="mark" style="--x:1.4;--y:77.2;--w:97;--h:7.4"><b>2</b></span>
+            <span class="mark" style="--x:1.4;--y:77;--w:97;--h:21"><b>2</b></span>
           </div>
           <figcaption>Piano roll zleva doprava po čtyřech sekundách. Pod ním pruhy tří skrytých sekcí kanálů.</figcaption>
         </figure>
         <p>Klávesy jsou vlevo. Piano roll se nejdřív plní: začíná u kláves první notou sekce
-        a tenká čára <span class="n">1</span>jde doprava a ukazuje přítomnost. Když dojde k pravému
-        okraji, piano roll se začne posouvat a přítomnost zůstane u toho okraje. Pokud měly hlavní hodiny dobu nejvýš
+        a doprava se posouvá <span class="n">1</span>tenká čára, která ukazuje okamžik „teď“. Když dojde k pravému
+        okraji, piano roll se začne posouvat a čára „teď“ zůstane u toho okraje. Pokud měly hlavní hodiny dobu nejvýš
         50 ms před první notou, začíná piano roll touto dobou. Pauza ani Stop a Start ho nezačnou
         znovu, Reset ano. Skryté sekce <span class="n">2</span>jsou pruhy.</p>
         <h3>Vzhůru (Rising)</h3>
@@ -316,10 +318,10 @@
           </div>
           <figcaption>Piano roll vzhůru. Pod ním program kanálu a další sekce jen s klaviaturou.</figcaption>
         </figure>
-        <p>Klávesy jsou dole a stopy od nich běží nahoru; přítomnost je u kláves.</p>
+        <p>Klávesy jsou dole a stopy od nich běží nahoru; „teď“ je u kláves.</p>
         <h3>Mřížka</h3>
         <p>Když běží <a href="#main-clock">hlavní hodiny</a>, jsou čáry jejich doby, začátky taktů
-        silnější, a kde je místo, je i číslo doby. Start vrací takt na začátek.
+        silnější, a kde je místo, je i číslo doby. Zpráva Start vrací takt na začátek.
         Bez hodin jsou čáry sekundy, každá čtvrtá silnější, v okně 32 s po dvou
         sekundách.</p>
         <h3>Posun zpět</h3>
@@ -328,7 +330,7 @@
             <img src="../assets/manual/scroll-back.png" alt="Zastavený piano roll s posuvníkem pod sebou">
             <span class="mark" style="--x:1;--y:71.8;--w:97.8;--h:6.2"><b>1</b></span>
           </div>
-          <figcaption>Po Stop, o dvě sekundy zpět.</figcaption>
+          <figcaption>Po zastavení, o dvě sekundy zpět.</figcaption>
         </figure>
         <p>Když je sledování zastavené nebo sekce ztlumená, objeví se pod otevřeným piano rollem
         <span class="n">1</span>posuvník, pokud je víc, než kolik se vejde. Táhněte posuvník nebo přímo piano roll. Zpět jde tak daleko,
@@ -363,8 +365,8 @@
 
       <section id="main-clock">
         <h2>Hlavní hodiny</h2>
-        <p>Všechny piano rolly jdou podle jedněch hodin, aby si jejich mřížky odpovídaly. (Zleva doprava se
-        piano rolly srovnají, až se posouvají; když se piano roll plní, začíná svou vlastní první notou.)
+        <p>Všechny piano rolly se řídí jedněmi hodinami, aby si jejich mřížky odpovídaly. (Zleva doprava se
+        srovnají, až se začnou posouvat; dokud se piano roll plní, začíná svou vlastní první notou.)
         Vybírá je nabídka <span class="ui">Clock</span> na liště. <span class="ui">Automatic</span> vezme port,
         který se ozval první z těch, jejichž hodiny běží; který to je, říká otevřená nabídka. Nebo vyberte některý z portů, které
         hodiny posílaly. Když vybrané hodiny neběží, je mřížka v sekundách, dokud se nevrátí.
@@ -378,24 +380,24 @@
         <figure class="fig">
           <div class="view" style="--iw:1760;--ih:660">
             <img src="../assets/manual/log.png" alt="Log se zprávou SysEx a otevřeným řádkem NRPN">
-            <span class="mark" style="--x:2;--y:60;--w:96;--h:25.6"><b>1</b></span>
+            <span class="mark" style="--x:2;--y:59.2;--w:81;--h:29.2"><b>1</b></span>
             <span class="mark side" style="--x:91.2;--y:48.6;--w:6;--h:7.4"><b>2</b></span>
             <span class="mark side" style="--x:87.8;--y:86.2;--w:10.6;--h:8.6"><b>3</b></span>
           </div>
         </figure>
         <dl class="controls">
-          <dt>Sledování konce</dt>
-          <dd>Log sleduje nejnovější zprávy. Posuňte ho nahoru a zůstane tam, kde jste, i když
-          přicházejí nové. Konec začne sledovat znovu, když ho posunete dolů nebo stisknete
+          <dt>Posouvání s novými zprávami</dt>
+          <dd>Log se posouvá s nejnovějšími zprávami. Když ho posunete nahoru, zůstane stát, i když
+          přicházejí nové. Znovu se začne posouvat, když dojedete na konec nebo stisknete
           <span class="n">3</span><span class="ui">Newest</span>.</dd>
           <dt><span class="n">1</span>Složené řádky</dt>
           <dd>NRPN nebo RPN je jeden řádek. Šipka před ním otevře kontrolery, kterými byl poslán.</dd>
           <dt><span class="n">2</span>SysEx</dt>
-          <dd>Je v logu s délkou a bajty v šestnáctkové soustavě, včetně F0 a F7. Log ukazuje prvních
-          64 bajtů; <span class="ui">Copy</span> dá do schránky všechny.</dd>
+          <dd>Je v logu s délkou a bajty v šestnáctkové soustavě, včetně F0 a F7. Log ukazuje prvních 64 bajtů a místo zbytku
+          <span class="ui">…</span>; <span class="ui">Copy</span> dá do schránky všechny.</dd>
         </dl>
-        <p>Hodiny a Active Sensing v logu nejsou. Log ztlumeného panelu zůstává takový, jaký byl při
-        ztlumení.</p>
+        <p>Hodiny a Active Sensing v logu nejsou. Dokud je panel ztlumený, zůstává jeho log takový, jaký byl při ztlumení;
+        ztlumená sekce log nezastaví.</p>
         <p>Kde něco chybí, log to řekne:</p>
         <figure class="fig" style="max-width:42rem">
           <div class="view" style="--iw:1200;--ih:376">
@@ -408,11 +410,11 @@
           <dd>Tady se nic nepřijímalo: sledování bylo zastavené, zařízení tu nebylo nebo se znovu připojilo.</dd>
           <dt>… messages lost (ztracené zprávy)</dt>
           <dd>Tolik zpráv tu přišlo rychleji, než se daly přijmout. Co znělo nebo nebylo dokončené, končí u tohoto
-          řádku. Panel a seznam Ports ukazují součet od posledního Reset.</dd>
+          řádku. Panel a seznam Ports ukazují součet od posledního Resetu.</dd>
           <dt>SysEx, unfinished; SysEx fragment</dt>
           <dd>SysEx bez konce, nebo bez začátku. V logu je tolik, kolik dorazilo.</dd>
           <dt>content not kept</dt>
-          <dd>SysEx, jehož bajty ustoupily novějším, nebo který je sám nad limit.</dd>
+          <dd>SysEx, jehož obsah byl zahozen kvůli novějším zprávám, nebo který se sám nevejde do limitu.</dd>
         </dl>
       </section>
 
@@ -434,7 +436,7 @@
         <p><span class="ui">MidiWatch › Settings…</span> (<kbd>⌘</kbd> <kbd>,</kbd>) má dvě věci:</p>
         <dl class="controls">
           <dt>Keep display awake while monitoring</dt>
-          <dd>Nechat při sledování zapnutý displej. Zpočátku je vypnuté; zapněte ho, když má být okno na
+          <dd>Nechá při sledování displej zapnutý. Zpočátku je volba vypnutá; zapněte ji, když má být okno na
           displeji ve studiu stále vidět.</dd>
           <dt>Check for Updates…</dt>
           <dd>Viz <a href="#updates">Aktualizace</a>.</dd>
@@ -471,23 +473,22 @@
         <ul>
           <li><b>Historie.</b> Pro každý port se uchovává posledních 100 000 zpráv a 16 MB obsahu
           SysEx; nejstarší odcházejí první. Hodiny a Active Sensing se neuchovávají.</li>
-          <li><b>Jen to, co dorazí do Macu.</b> MidiWatch vidí to, co přijde na MIDI vstupy Macu. Co MIDI
-          rozhraní do Macu nepošle, ukázat nemůže, a ani to, co jiné programy posílají do zařízení.</li>
-          <li><b>MIDI 1.0 a 2.0.</b> Každý port se čte ve svém vlastním protokolu. Když port protokol změní za hry,
-          macOS zprávy toho okamžiku zahodí; pak se pokračuje, po řádku
+          <li><b>Jen to, co dorazí do Macu.</b> MidiWatch vidí to, co přijde na MIDI vstupy Macu. Nemůže ukázat,
+          co MIDI rozhraní do Macu nepošle, ani co do zařízení posílají jiné programy.</li>
+          <li><b>MIDI 1.0 a 2.0.</b> Každý port se čte ve svém vlastním protokolu. Když port změní protokol během hraní, zprávy, které jsou v tu chvíli na cestě,
+          se ztratí; pak se pokračuje, po řádku
           <span class="ui">Interruption</span>. Per-note kontrolery, per-note pitch bend, relativní kontrolery a
           8bitový SysEx jsou jen v logu, jako <span class="ui">Other</span> se svými daty.</li>
-          <li><b>Port pod jiným jménem.</b> Port se pozná podle svého ID v macOS. Když se ID změní, například
-          v jiném konektoru USB, pozná se podle jména portu a jména zařízení. Když se změnilo i
+          <li><b>Port pod jiným jménem.</b> Port se pozná podle svého ID v macOS. Když se ID změní, například po zapojení do jiného konektoru USB, pozná se podle jména portu a jména zařízení. Když se změnilo i
           jméno zařízení, je to nový port: vyberte ho znovu.</li>
           <li><b>Zařízení stejného jména.</b> Dva stejné ovladače jsou v seznamu Ports jedna skupina. Když navíc
           dostanou nová ID, MidiWatch nehádá, který je který. Dejte jejich portům vlastní jména.</li>
           <li><b>Dvě kopie aplikace</b> používají stejný soubor s nastavením; platí, co se uložilo
-          naposledy. Spouštějte jednu.</li>
-          <li><b>Tempo.</b> Velmi nerovnoměrné hodiny, třeba z programu, který je posílá ve velkých
-          zvukových blocích, nemusí mít chvíli žádné tempo nebo mají špatné.</li>
-          <li><b>Mnoho knoflíků.</b> Port, který posílá stovky různých kontrolerů, udělá stovky knoflíků, což
-          zpomaluje kreslení a bere paměť. Příjem běží dál; odfiltrujte CC / NRPN nebo panel skryjte.</li>
+          naposledy. Spouštějte jen jednu.</li>
+          <li><b>Tempo.</b> Při velmi nerovnoměrných hodinách, třeba z programu, který je posílá ve velkých
+          zvukových blocích, se tempo nemusí chvíli ukázat nebo může být špatné.</li>
+          <li><b>Mnoho knoflíků.</b> Port, který posílá stovky různých kontrolerů, vytvoří stovky knoflíků, což zpomaluje
+          vykreslování a zabírá paměť. Příjem běží dál; odfiltrujte CC / NRPN nebo panel skryjte.</li>
         </ul>
       </section>
 
@@ -514,7 +515,7 @@
           <dt>MidiWatch started with default settings (spustila se s výchozím nastavením)</dt>
           <dd>Říká to řádek nad panely, když byl soubor s nastavením poškozený nebo z novější verze. Soubor zůstává
           ve stejné složce jako <code>settings.json.bad</code> (nebo <code>.bad.2</code> a tak dál);
-          <span class="ui">Show in Finder</span> ho ukáže. Když nešel ani přečíst, zůstává na svém místě, dokud se
+          <span class="ui">Show in Finder</span> ho ukáže a křížek vpravo řádek zavře. Když nešel ani přečíst, zůstává na svém místě, dokud se
           neuloží nové nastavení. Chcete-li ho znovu použít, ukončete MidiWatch, opravený soubor vraťte
           jako <code>settings.json</code> a otevřete MidiWatch.</dd>
         </dl>

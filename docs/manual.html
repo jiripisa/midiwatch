@@ -96,12 +96,12 @@
           <a href="#follow">Follow activity</a>.</dd>
           <dt><span class="n">4</span>Clock</dt>
           <dd>Chooses the clock that the grid of all rolls follows, see
-          <a href="#main-clock">The main clock</a>. In a window too narrow for it, the toolbar keeps
-          it behind its <span class="ui">»</span> button.</dd>
+          <a href="#main-clock">The main clock</a>. </dd>
           <dt><span class="n">5</span>A panel</dt>
           <dd>One panel stands for one MIDI port. Panels are placed in columns in the order in which
           their ports were first heard, and stay in that order; more of them scroll. A panel never moves or
-          shrinks because its port is quiet. Hiding or showing one closes or makes the gap.</dd>
+          shrinks because its port is quiet. When you hide or show one,
+          the others move up or make room.</dd>
           <dt><span class="n">6</span>Strips</dt>
           <dd>Each hidden panel is a strip at the bottom of the window, with an activity lamp. Click it
           to show the panel again. More than three rows of strips scroll.</dd>
@@ -131,7 +131,9 @@
           The triangle beside it folds the device's ports.</dd>
           <dt><span class="n">2</span>Port checkbox</dt>
           <dd>Selects the port for monitoring. You can change the selection while monitoring runs.
-          When you deselect a port, its panel and what it had received go away.</dd>
+          When you deselect a port, its panel goes away. While monitoring runs, what it had received
+          is gone at once; while it is stopped, only with the next Start: select the port again before
+          that, and its panel is back.</dd>
           <dt><span class="n">3</span>Name</dt>
           <dd>Double-click it to give the port a name of your own; <kbd>Return</kbd> takes it,
           <kbd>Esc</kbd> leaves the old one. The same is in the context menu
@@ -163,14 +165,15 @@
           You can now scroll the rolls back.</dd>
           <dt>Reset (<kbd>⌘</kbd> <kbd>R</kbd>)</dt>
           <dd>Empties the canvas, the logs and the counts of lost messages. Monitoring goes on if it was on,
-          and each panel returns with its port's next message. Names, filters and all other settings stay.</dd>
+          and each panel returns with its port's next message. Names, filters and all other settings stay. While
+          there is nothing to reset, the button is off.</dd>
         </dl>
         <p>While monitoring, MidiWatch takes in everything from the selected ports, whatever is shown.
         Mute, Hide and Filter change only what you see:</p>
         <dl class="controls">
           <dt>Mute</dt>
-          <dd>The panel or section stays as it is at that moment, dimmed, and so does the panel's log. Messages are still
-          received; after unmuting, keys, knobs and log are right at once. A muted roll can be scrolled back.</dd>
+          <dd>The panel or section stays as it is at that moment, dimmed. Muting a panel freezes its log too; muting a
+          section does not. Messages are still received; after unmuting, all is right at once. A muted roll can be scrolled back.</dd>
           <dt>Hide</dt>
           <dd>The panel or section becomes a strip with an activity lamp. All goes on behind it.</dd>
           <dt>Filter</dt>
@@ -265,7 +268,7 @@
           <dt><span class="n">3</span>Time window</dt>
           <dd>How much the roll spans: 2, 4, 8, 16 or 32 seconds.</dd>
           <dt><span class="n">4</span>Key range</dt>
-          <dd><span class="ui">Auto</span>, <span class="ui">88 keys</span> or
+          <dd><span class="ui">Auto (what is played)</span>, <span class="ui">88 keys</span> or
           <span class="ui">All 128 keys</span>, see <a href="#keyboard">The keyboard</a>.</dd>
           <dt><span class="n">5</span>Mute</dt>
           <dd>Freezes only this section.</dd>
@@ -283,8 +286,8 @@
         <p>Sounding keys are lit in the colour of their channel. The brighter, the higher the velocity;
         polyphonic aftertouch changes the brightness while the key sounds. The keys have the
         proportions of a real piano. C4 is note 60, the middle C.</p>
-        <p>With <span class="ui">Auto</span> the keyboard shows whole octaves around what was played, as many as
-        fit so that no key gets too long. It grows when you play outside of it, and does not shrink
+        <p>With <span class="ui">Auto (what is played)</span> the keyboard shows whole octaves around what
+        was played: at least two, and as many more as the width takes so that no key gets too long. It grows when you play outside of it, and does not shrink
         while you play. Reset begins it anew.</p>
         <p>A note on with velocity 0 is a note off in MIDI 1.0, and is shown as one. All Sound Off (CC 120)
         and All Notes Off (CC 123) end the notes of their channel. The sustain pedal (CC 64) does not
@@ -300,7 +303,7 @@
           <div class="view" style="--iw:1760;--ih:1006">
             <img src="assets/manual/panel.png" alt="A left-to-right roll that is filling, with the line of now in the middle">
             <span class="mark" style="--x:55.2;--y:20.2;--w:2.2;--h:53.2"><b>1</b></span>
-            <span class="mark" style="--x:1.4;--y:77.2;--w:97;--h:7.4"><b>2</b></span>
+            <span class="mark" style="--x:1.4;--y:77;--w:97;--h:21"><b>2</b></span>
           </div>
           <figcaption>A left-to-right roll after four seconds. Below it the strips of three hidden channel sections.</figcaption>
         </figure>
@@ -379,7 +382,7 @@
         <figure class="fig">
           <div class="view" style="--iw:1760;--ih:660">
             <img src="assets/manual/log.png" alt="The log with a SysEx message and an opened NRPN line">
-            <span class="mark" style="--x:2;--y:60;--w:96;--h:25.6"><b>1</b></span>
+            <span class="mark" style="--x:2;--y:59.2;--w:81;--h:29.2"><b>1</b></span>
             <span class="mark side" style="--x:91.2;--y:48.6;--w:6;--h:7.4"><b>2</b></span>
             <span class="mark side" style="--x:87.8;--y:86.2;--w:10.6;--h:8.6"><b>3</b></span>
           </div>
@@ -393,10 +396,11 @@
           <dd>An NRPN or RPN is one line. The arrow before it opens the controllers it was sent with.</dd>
           <dt><span class="n">2</span>SysEx</dt>
           <dd>Listed with its length and its bytes as hexadecimal numbers, with F0 and F7. The
-          log shows the first 64 bytes; <span class="ui">Copy</span> puts all of them on the clipboard.</dd>
+          log shows the first 64 bytes, then <span class="ui">…</span> for the rest; <span class="ui">Copy</span> puts all of them
+          on the clipboard.</dd>
         </dl>
-        <p>Clock and Active Sensing are not in the log. The log of a muted panel stays as it was when
-        it was muted.</p>
+        <p>Clock and Active Sensing are not in the log. While a panel is muted, its log stays as it was then; muting
+        a section leaves the log going.</p>
         <p>Where something is missing, the log says so:</p>
         <figure class="fig" style="max-width:42rem">
           <div class="view" style="--iw:1200;--ih:376">
@@ -475,7 +479,7 @@
           <li><b>Only what reaches the Mac.</b> MidiWatch sees what arrives at the Mac's MIDI inputs. What a MIDI
           interface does not route to the Mac cannot be shown, nor what other programs send to a device.</li>
           <li><b>MIDI 1.0 and 2.0.</b> Each port is read in its own protocol. If a port changes its protocol while it plays,
-          macOS drops the messages of that moment; then it goes on, after an
+          messages in flight at that moment are lost; then it goes on, after an
           <span class="ui">Interruption</span>. Per-note controllers, per-note pitch bend, relative controllers and
           8-bit SysEx are in the log only, as <span class="ui">Other</span> with their data.</li>
           <li><b>A port under another name.</b> A port is known by its ID in macOS. If that changes, for
@@ -515,7 +519,7 @@
           <dt>MidiWatch started with default settings</dt>
           <dd>A line above the panels says so when the settings file was damaged, or of a newer version. The file is kept
           as <code>settings.json.bad</code> (or <code>.bad.2</code> and so on) in the same folder;
-          <span class="ui">Show in Finder</span> shows it. If it could not even be read, it stays in its
+          <span class="ui">Show in Finder</span> shows it, and the cross at the right closes the line. If it could not even be read, it stays in its
           place until new settings are saved. To use it again, quit MidiWatch, put the repaired file back as
           <code>settings.json</code>, and open MidiWatch.</dd>
         </dl>

@@ -1,14 +1,17 @@
-/* Shared by index.html and manual.html. Colours are tokens; adjust --accent
-   to the app's icon. Light and dark follow the system. */
+/* Shared by index.html and manual.html. Colours are tokens; --accent is
+   the app's mint. Light and dark follow the system. */
 :root {
   --bg: #f7f7f8;
   --panel: #ffffff;
   --line: #e2e3e7;
   --ink: #16171a;
   --ink2: #4a4d55;
-  --ink3: #767a83;
-  --accent: #d9622b;
+  --ink3: #62666e;
+  --accent: #0b6b58;
   --accent-ink: #ffffff;
+  /* Marks lie on screenshots, which are dark in both modes. */
+  --mark: #5ddbbd;
+  --mark-ink: #06251d;
   --measure: 44rem;
   --gutter: clamp(1rem, 4vw, 3rem);
   color-scheme: light dark;
@@ -21,8 +24,8 @@
     --ink: #e7ecf2;
     --ink2: #aab2bd;
     --ink3: #7d848e;
-    --accent: #ff9e4a;
-    --accent-ink: #1a1209;
+    --accent: #5ddbbd;
+    --accent-ink: #06251d;
   }
 }
 * { box-sizing: border-box; }
@@ -75,5 +78,8 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 footer a { color: var(--ink2); }
 
 @media (max-width: 640px) {
-  .masthead nav a:not(.lang):not(:first-child) { display: none; }
+  .masthead { gap: .75rem; }
+  .masthead nav { gap: .4rem .8rem; }
+  .masthead nav a { font-size: .88rem; }
+  .masthead nav a:not(.lang):not(:first-child):not([href$="#get"]) { display: none; }
 }

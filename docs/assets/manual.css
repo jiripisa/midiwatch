@@ -29,7 +29,7 @@ dl.controls dt { color: var(--ink); font-weight: 600; margin-top: 1rem; }
 dl.controls dd { margin: .2rem 0 0; }
 .n {
   display: inline-block; min-width: 1.35rem; height: 1.35rem; margin-right: .5rem; border-radius: 999px;
-  background: var(--accent); color: var(--accent-ink); font: 700 .72rem/1.35rem ui-monospace, monospace; text-align: center;
+  background: var(--mark); color: var(--mark-ink); font: 700 .72rem/1.35rem ui-monospace, monospace; text-align: center;
 }
 
 /* ---------- Marked screenshots ----------
@@ -57,14 +57,14 @@ dl.controls dd { margin: .2rem 0 0; }
   top: calc((var(--y) - var(--zy)) * 100% / var(--zh));
   width: calc(var(--w) * 100% / var(--zw));
   height: calc(var(--h) * 100% / var(--zh));
-  border: 2px solid var(--accent);
+  border: 2px solid var(--mark);
   border-radius: 6px;
   pointer-events: none;
 }
 .mark b {
   position: absolute; top: -.75rem; left: -.75rem;
   min-width: 1.4rem; height: 1.4rem; padding: 0 .3rem; border-radius: 999px;
-  background: var(--accent); color: var(--accent-ink);
+  background: var(--mark); color: var(--mark-ink);
   font: 700 .74rem/1.4rem ui-monospace, monospace; text-align: center;
 }
 /* The number beside the mark, where it would cover a control. */
