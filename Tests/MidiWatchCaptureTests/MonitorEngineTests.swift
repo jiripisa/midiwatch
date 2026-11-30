@@ -714,6 +714,32 @@ struct MonitorEngineTests {
         #expect(source.connects.count == connects && engine.count(portA) == 3)
     }
 
+    @Test("A port that was reported away, and whose source is back without a word, is online again")
+    func unnoticedComebackIsOnline() async throws {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, noteOn)
+        #expect(await waitUntil { engine.count(portA) == 1 })
+        source.setPresent(portA, false)
+        engine.portDisappeared(portA)
+        #expect(engine.summary(portA)?.isOnline == false)
+        // While it is away it stays so, however often it is looked for.
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(engine.summary(portA)?.isOnline == false)
+        source.comeBackUnnoticed(portA)
+        #expect(await waitUntil { engine.summary(portA)?.isOnline == true })
+        source.push(portA, cc(1))
+        #expect(await waitUntil { engine.count(portA) == 3 })
+        // The report that comes later changes nothing, and it can go away again.
+        engine.portReappeared(portA)
+        #expect(engine.lines(portA).map(\.isGap) == [false, true, false] && engine.summary(portA)?.isOnline == true)
+        engine.portDisappeared(portA)
+        #expect(engine.summary(portA)?.isOnline == false)
+        // Its link is the old one, so it is not back.
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(engine.summary(portA)?.isOnline == false)
+    }
+
     @Test("A reader that stays too long delays only its own port, and nothing is lost")
     func slowReader() async throws {
         let source = FakeSource(capacity: 64)

@@ -487,6 +487,11 @@ private final class EngineThread {
                 setLink(port, .linked)
             } else {
                 connect(port)
+                // So its source is there, whatever was reported.
+                if port.link == .linked {
+                    gone.remove(port.id)
+                    port.status.isOnline = true
+                }
             }
             // It came back before anyone saw that it had been away.
             if before == .waiting, port.link != .waiting, !gone.contains(port.id) { port.status.isOnline = true }
