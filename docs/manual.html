@@ -37,6 +37,20 @@
       <ol>
         <li><a href="#start">Getting started</a></li>
         <li><a href="#window">The main window</a></li>
+        <li><a href="#ports">The Ports list</a></li>
+        <li><a href="#monitoring">Start, Stop and Reset</a></li>
+        <li><a href="#panel">The panel</a></li>
+        <li><a href="#sections">Sections</a></li>
+        <li><a href="#keyboard">The keyboard</a></li>
+        <li><a href="#roll">The piano roll</a></li>
+        <li><a href="#knobs">Knobs and indicators</a></li>
+        <li><a href="#main-clock">The main clock</a></li>
+        <li><a href="#log">The log</a></li>
+        <li><a href="#follow">Follow activity</a></li>
+        <li><a href="#settings">Settings and sleep</a></li>
+        <li><a href="#shortcuts">Menus and shortcuts</a></li>
+        <li><a href="#limits">Limits</a></li>
+        <li><a href="#trouble">Troubleshooting</a></li>
         <li><a href="#updates">Updates</a></li>
       </ol>
     </nav>
@@ -47,20 +61,464 @@
         <ol>
           <li>Download the disk image from the <a href="index.html#get">download page</a>
           and open it.</li>
-          <li>Drag <b>MidiWatch</b> to <b>Applications</b> and start it from there.</li>
+          <li>Drag <b>MidiWatch</b> to <b>Applications</b> and start it from there.
+          It needs macOS 27 or later.</li>
+          <li>Select the ports to watch in the <b>Ports</b> list at the left.</li>
+          <li>Press <span class="ui">Start</span>. The canvas stays empty until something arrives:
+          a port's panel appears with its first message.</li>
+          <li>Play a note or turn a knob.</li>
         </ol>
+        <div class="note"><p>MidiWatch only listens. It never sends MIDI to anything, and it never
+        starts monitoring by itself: after each launch it waits for <span class="ui">Start</span>.</p></div>
       </section>
 
       <section id="window">
         <h2>The main window</h2>
-        <!-- FILL: one figure per area of the window. Marks use percentages of
-             the whole image; --iw/--ih are the screenshot's pixel size. -->
         <figure class="fig">
-          <div class="view" style="--iw:1400;--ih:800">
-            <img src="assets/midiwatch-window.png" alt="The MidiWatch window">
+          <div class="view" style="--iw:2800;--ih:1720">
+            <img src="assets/manual/window.png" alt="The main window with three panels and the strip of a hidden one">
+            <span class="mark low" style="--x:6.6;--y:0.8;--w:3;--h:4.4"><b>1</b></span>
+            <span class="mark low" style="--x:42.3;--y:0.8;--w:15.8;--h:4.4"><b>2</b></span>
+            <span class="mark low" style="--x:80.1;--y:0.8;--w:9.8;--h:4.4"><b>3</b></span>
+            <span class="mark low" style="--x:90.2;--y:0.8;--w:9.5;--h:4.4"><b>4</b></span>
+            <span class="mark in" style="--x:0.8;--y:7.4;--w:32.4;--h:58.2"><b>5</b></span>
+            <span class="mark in" style="--x:0.8;--y:94.6;--w:98.4;--h:4.6"><b>6</b></span>
+          </div>
+          <figcaption>The window with the four virtual sources of the project's test script, renamed. The Ports list is hidden here.</figcaption>
+        </figure>
+        <dl class="controls">
+          <dt><span class="n">1</span>Sidebar button</dt>
+          <dd>Shows or hides the Ports list. Monitoring goes on either way, and the state is remembered.</dd>
+          <dt><span class="n">2</span>Start, Stop, Reset</dt>
+          <dd>See <a href="#monitoring">Start, Stop and Reset</a>.</dd>
+          <dt><span class="n">3</span>Follow activity</dt>
+          <dd>Scrolls the canvas to the panel where something just happened, see
+          <a href="#follow">Follow activity</a>.</dd>
+          <dt><span class="n">4</span>Clock</dt>
+          <dd>Chooses the clock that the grid of all rolls follows, see
+          <a href="#main-clock">The main clock</a>. In a window too narrow for it, the toolbar keeps
+          it behind its <span class="ui">»</span> button.</dd>
+          <dt><span class="n">5</span>A panel</dt>
+          <dd>One panel stands for one MIDI port. Panels are placed in columns in the order in which
+          their ports were first heard, and stay in that order; more of them scroll. A panel never moves or
+          shrinks because its port is quiet. Hiding or showing one closes or makes the gap.</dd>
+          <dt><span class="n">6</span>Strips</dt>
+          <dd>Each hidden panel is a strip at the bottom of the window, with an activity lamp. Click it
+          to show the panel again. More than three rows of strips scroll.</dd>
+        </dl>
+        <p>Closing the window quits MidiWatch.</p>
+      </section>
+
+      <section id="ports">
+        <h2>The Ports list</h2>
+        <p>The list has all MIDI sources of the Mac, virtual ones included, by device. It changes by
+        itself when a device comes or goes. At the first launch nothing is selected.</p>
+        <figure class="fig" style="max-width:26rem">
+          <div class="view" style="--iw:560;--ih:720">
+            <img src="assets/manual/ports.png" alt="The Ports list with devices, checkboxes, lamps and filter icons">
+            <span class="mark low" style="--x:7.4;--y:7.6;--w:9.5;--h:7.6"><b>1</b></span>
+            <span class="mark low" style="--x:12;--y:43.6;--w:8.6;--h:7.2"><b>2</b></span>
+            <span class="mark low" style="--x:19.4;--y:25.8;--w:25.4;--h:7.2"><b>3</b></span>
+            <span class="mark low" style="--x:74.4;--y:70.2;--w:8;--h:7.2"><b>4</b></span>
+            <span class="mark low" style="--x:81.6;--y:43.6;--w:6.6;--h:7.2"><b>5</b></span>
+            <span class="mark low" style="--x:88.2;--y:16.8;--w:7.4;--h:7.2"><b>6</b></span>
+          </div>
+          <figcaption>The Ports list with made-up devices.</figcaption>
+        </figure>
+        <dl class="controls">
+          <dt><span class="n">1</span>Device checkbox</dt>
+          <dd>Selects all ports of the device, or none. A dash means that only some are selected.
+          The triangle beside it folds the device's ports.</dd>
+          <dt><span class="n">2</span>Port checkbox</dt>
+          <dd>Selects the port for monitoring. You can change the selection while monitoring runs.
+          When you deselect a port, its panel and what it had received go away.</dd>
+          <dt><span class="n">3</span>Name</dt>
+          <dd>Double-click it to give the port a name of your own; <kbd>Return</kbd> takes it,
+          <kbd>Esc</kbd> leaves the old one. The same is in the context menu
+          (<span class="ui">Rename…</span>), with <span class="ui">Use Original Name</span>. An empty name
+          brings back the original one. Names belong to the port and are kept. Hold the pointer
+          over a renamed port to see its original name.</dd>
+          <dt><span class="n">4</span>Warnings</dt>
+          <dd>The yellow triangle means <b>Not connected</b>; an orange number such as
+          <span class="ui">12 lost</span> counts lost messages. See <a href="#trouble">Troubleshooting</a>.</dd>
+          <dt><span class="n">5</span>Activity lamp</dt>
+          <dd>Lights with every message that the port receives, the clock and filtered or muted ones
+          too. Active Sensing does not light it.</dd>
+          <dt><span class="n">6</span>Filter</dt>
+          <dd>The same <a href="#filter">filter</a> as in the panel; green when something is filtered out. It is here
+          too, because a port whose messages are all filtered out has no panel.</dd>
+        </dl>
+        <p>A dimmed port is offline: its device is away. A selected port stays in the list while it is
+        away, so that you can deselect it.</p>
+      </section>
+
+      <section id="monitoring">
+        <h2>Start, Stop and Reset</h2>
+        <dl class="controls">
+          <dt>Start (<kbd>⌘</kbd> <kbd>Return</kbd>)</dt>
+          <dd>Connects the selected ports and shows what they send. After a Stop it goes on in the same
+          panels, and the log marks the gap with a line <span class="ui">Interruption</span>.</dd>
+          <dt>Stop (<kbd>⌘</kbd> <kbd>Return</kbd>)</dt>
+          <dd>Freezes the canvas and ends the sounding notes. Nothing is received until the next Start.
+          You can now scroll the rolls back.</dd>
+          <dt>Reset (<kbd>⌘</kbd> <kbd>R</kbd>)</dt>
+          <dd>Empties the canvas, the logs and the counts of lost messages. Monitoring goes on if it was on,
+          and each panel returns with its port's next message. Names, filters and all other settings stay.</dd>
+        </dl>
+        <p>While monitoring, MidiWatch takes in everything from the selected ports, whatever is shown.
+        Mute, Hide and Filter change only what you see:</p>
+        <dl class="controls">
+          <dt>Mute</dt>
+          <dd>The panel or section stays as it is at that moment, dimmed, and so does the panel's log. Messages are still
+          received; after unmuting, keys, knobs and log are right at once. A muted roll can be scrolled back.</dd>
+          <dt>Hide</dt>
+          <dd>The panel or section becomes a strip with an activity lamp. All goes on behind it.</dd>
+          <dt>Filter</dt>
+          <dd>Messages of the types you turn off disappear from the panel and its log. They are still received: turn
+          a type on again, and its history is back.</dd>
+        </dl>
+      </section>
+
+      <section id="panel">
+        <h2>The panel</h2>
+        <figure class="fig" style="max-width:40rem">
+          <div class="view" style="--iw:1760;--ih:1006;--zx:0;--zy:0;--zw:42;--zh:18">
+            <img src="assets/manual/panel.png" alt="The name, clock and transport of a panel">
+            <span class="mark low" style="--x:1.2;--y:2.2;--w:10.2;--h:5.8"><b>1</b></span>
+            <span class="mark low" style="--x:11.7;--y:2.2;--w:10.7;--h:5.8"><b>2</b></span>
+            <span class="mark low" style="--x:22.8;--y:2.2;--w:7.6;--h:5.8"><b>3</b></span>
           </div>
         </figure>
-        <p>See every MIDI message your devices send.</p>
+        <dl class="controls">
+          <dt><span class="n">1</span>Name</dt>
+          <dd>The port's name, or the one you gave it. Below it stand <span class="ui">Offline</span>,
+          <span class="ui">Muted</span>, <span class="ui">Not connected</span> and the number of lost
+          messages when they apply.</dd>
+          <dt><span class="n">2</span>Clock lamp and tempo</dt>
+          <dd>Appear with the first clock message. The lamp blinks on each beat and goes dark one
+          second after the clock has ended. The tempo is measured over the last four beats; a first
+          value comes after one beat, and after a change of tempo it may be measured over less. The
+          clock does not count as activity for the lamps of strips and for Follow activity, as it never ends.</dd>
+          <dt><span class="n">3</span>Transport</dt>
+          <dd>Play or Stop stays lit, whichever came last; Continue flashes Play white. The number is
+          the song position as bar and beat. It is known after a Start or a Song Position message;
+          4/4 is assumed.</dd>
+        </dl>
+        <figure class="fig" style="max-width:26rem">
+          <div class="view" style="--iw:1760;--ih:1006;--zx:80;--zy:0;--zw:20;--zh:18">
+            <img src="assets/manual/panel.png" alt="The four icons of a panel">
+            <span class="mark low" style="--x:87.4;--y:2.4;--w:2.7;--h:5.2"><b>4</b></span>
+            <span class="mark low" style="--x:90.2;--y:2.4;--w:2.9;--h:5.2"><b>5</b></span>
+            <span class="mark low" style="--x:93.2;--y:2.4;--w:2.6;--h:5.2"><b>6</b></span>
+            <span class="mark low" style="--x:95.9;--y:2.4;--w:2.8;--h:5.2"><b>7</b></span>
+          </div>
+        </figure>
+        <dl class="controls">
+          <dt><span class="n">4</span>Filter</dt>
+          <dd>Chooses the message types to show, see below.</dd>
+          <dt><span class="n">5</span>Log</dt>
+          <dd>Shows or hides the <a href="#log">message log</a> of the port.</dd>
+          <dt><span class="n">6</span>Mute</dt>
+          <dd>Freezes the panel. Press it again to show what is received.</dd>
+          <dt><span class="n">7</span>Hide</dt>
+          <dd>Turns the panel into a strip at the bottom of the window.</dd>
+        </dl>
+
+        <h3 id="filter">The filter</h3>
+        <figure class="fig" style="max-width:34rem">
+          <div class="view" style="--iw:1080;--ih:640">
+            <img src="assets/manual/filter.png" alt="The filter of a panel with its checkboxes">
+            <span class="mark" style="--x:63.6;--y:45;--w:5.2;--h:8"><b>1</b></span>
+          </div>
+        </figure>
+        <p>The filter belongs to the port and holds for all its sections and its log. The icon
+        <span class="n">1</span>is green when a type is off. <span class="ui">All</span> and
+        <span class="ui">None</span> set all of them. <b>CC / NRPN</b> covers RPN too, <b>Aftertouch</b>
+        both kinds of pressure, and <b>Transport</b> Start, Continue, Stop and Song Position. <b>Other</b> is
+        what has no type of its own: MIDI time code, Song select, Tune request, System reset, and those MIDI 2.0 messages that
+        are only logged. A panel with no message of the types that are on disappears until there is one.</p>
+      </section>
+
+      <section id="sections">
+        <h2>Sections</h2>
+        <p>A panel has a section for each channel that received a message, and <b>All</b>, which has all
+        channels together: one keyboard, one roll, all knobs. All is a strip while there is only one
+        channel, and opens when a second one comes, unless you have set it yourself. Each of the
+        16 channels has one colour in the whole app; under the header of All you see which. A key that
+        sounds on several channels is striped in their colours.</p>
+        <figure class="fig">
+          <div class="view" style="--iw:1760;--ih:1006;--zx:55;--zy:7;--zw:45;--zh:14">
+            <img src="assets/manual/panel.png" alt="The controls at the right of a section's header">
+            <span class="mark low" style="--x:71.8;--y:8.8;--w:3.1;--h:5.6"><b>1</b></span>
+            <span class="mark low" style="--x:75;--y:8.8;--w:5.8;--h:5.6"><b>2</b></span>
+            <span class="mark low" style="--x:81.3;--y:8.8;--w:4.4;--h:5.6"><b>3</b></span>
+            <span class="mark low" style="--x:86.1;--y:8.8;--w:5.1;--h:5.6"><b>4</b></span>
+            <span class="mark low" style="--x:91.8;--y:8.8;--w:2.8;--h:5.6"><b>5</b></span>
+            <span class="mark low" style="--x:94.8;--y:8.8;--w:2.9;--h:5.6"><b>6</b></span>
+          </div>
+        </figure>
+        <dl class="controls">
+          <dt><span class="n">1</span>Piano roll</dt>
+          <dd>Opens or closes the <a href="#roll">piano roll</a>. It is there when the section received notes.</dd>
+          <dt><span class="n">2</span>Direction of the roll</dt>
+          <dd><span class="ui">Rising</span> or <span class="ui">Left to right</span>.</dd>
+          <dt><span class="n">3</span>Time window</dt>
+          <dd>How much the roll spans: 2, 4, 8, 16 or 32 seconds.</dd>
+          <dt><span class="n">4</span>Key range</dt>
+          <dd><span class="ui">Auto</span>, <span class="ui">88 keys</span> or
+          <span class="ui">All 128 keys</span>, see <a href="#keyboard">The keyboard</a>.</dd>
+          <dt><span class="n">5</span>Mute</dt>
+          <dd>Freezes only this section.</dd>
+          <dt><span class="n">6</span>Hide</dt>
+          <dd>Turns only this section into a strip in its panel. Click the strip to show it again.</dd>
+        </dl>
+        <p>Roll, direction, window, range, Mute and Hide are set for each section and kept. The
+        lamp at the left lights with each message of the section.</p>
+        <p>If a port uses more than one MIDI 2.0 group, the group stands before the channel, such as
+        <span class="ui">G1 Channel 2</span>.</p>
+      </section>
+
+      <section id="keyboard">
+        <h2>The keyboard</h2>
+        <p>Sounding keys are lit in the colour of their channel. The brighter, the higher the velocity;
+        polyphonic aftertouch changes the brightness while the key sounds. The keys have the
+        proportions of a real piano. C4 is note 60, the middle C.</p>
+        <p>With <span class="ui">Auto</span> the keyboard shows whole octaves around what was played, as many as
+        fit so that no key gets too long. It grows when you play outside of it, and does not shrink
+        while you play. Reset begins it anew.</p>
+        <p>A note on with velocity 0 is a note off in MIDI 1.0, and is shown as one. All Sound Off (CC 120)
+        and All Notes Off (CC 123) end the notes of their channel. The sustain pedal (CC 64) does not
+        lengthen notes: you see the keys, not the sound.</p>
+      </section>
+
+      <section id="roll">
+        <h2>The piano roll</h2>
+        <p>Each note leaves a trail: its length is the gate, its brightness the velocity. A held
+        note grows until its note off.</p>
+        <h3>Left to right</h3>
+        <figure class="fig">
+          <div class="view" style="--iw:1760;--ih:1006">
+            <img src="assets/manual/panel.png" alt="A left-to-right roll that is filling, with the line of now in the middle">
+            <span class="mark" style="--x:55.2;--y:20.2;--w:2.2;--h:53.2"><b>1</b></span>
+            <span class="mark" style="--x:1.4;--y:77.2;--w:97;--h:7.4"><b>2</b></span>
+          </div>
+          <figcaption>A left-to-right roll after four seconds. Below it the strips of three hidden channel sections.</figcaption>
+        </figure>
+        <p>The keys are at the left. The roll first fills: it begins at the keys with the section's
+        first note, and a thin line <span class="n">1</span>moves to the right and shows now. When it has
+        reached the right edge, the roll scrolls, with now at that edge. If the main clock had a
+        beat up to 50 ms before the first note, the roll begins with that beat. A pause, or Stop
+        and Start, do not begin it anew; Reset does. Hidden sections <span class="n">2</span>are strips.</p>
+        <h3>Rising</h3>
+        <figure class="fig" style="max-width:26rem">
+          <div class="view" style="--iw:908;--ih:1304">
+            <img src="assets/manual/rising.png" alt="A rising roll above its keyboard, with beat numbers at the left">
+          </div>
+          <figcaption>A rising roll. Below it the program of the channel, and another section with its keyboard alone.</figcaption>
+        </figure>
+        <p>The keys are below, and trails run up from them; now is at the keys.</p>
+        <h3>The grid</h3>
+        <p>While the <a href="#main-clock">main clock</a> runs, the lines are its beats, with stronger
+        lines at the beginnings of bars, and beat numbers where there is room for them. Start resets the bar.
+        Without a clock the lines are seconds, every fourth one stronger, or every two seconds in a
+        window of 32 s.</p>
+        <h3>Scrolling back</h3>
+        <figure class="fig">
+          <div class="view" style="--iw:1760;--ih:1006">
+            <img src="assets/manual/scroll-back.png" alt="A stopped roll with the slider under it">
+            <span class="mark" style="--x:1;--y:71.8;--w:97.8;--h:6.2"><b>1</b></span>
+          </div>
+          <figcaption>After Stop, two seconds back.</figcaption>
+        </figure>
+        <p>When monitoring is stopped or the section is muted, a slider <span class="n">1</span>appears
+        under the open roll if there is more than it shows. Drag the slider, or the roll itself. It goes as far
+        back as messages are kept, and left to right not before the beginning of the roll.
+        The text at the right says where you are.</p>
+      </section>
+
+      <section id="knobs">
+        <h2>Knobs and indicators</h2>
+        <figure class="fig">
+          <div class="view" style="--iw:1760;--ih:1120">
+            <img src="assets/manual/knobs.png" alt="Knobs with names, one of them being named, and bars for pitch bend and pressure">
+            <span class="mark" style="--x:25.8;--y:40.6;--w:11.8;--h:24.2"><b>1</b></span>
+            <span class="mark" style="--x:86.8;--y:59.6;--w:11.4;--h:5.2"><b>2</b></span>
+            <span class="mark" style="--x:1.2;--y:88.4;--w:97.6;--h:10"><b>3</b></span>
+          </div>
+        </figure>
+        <p>Each controller that was received gets a knob with its number, its value and its name. Knobs
+        are ordered by number. The last moved one <span class="n">1</span>has a frame. In All
+        the knobs also say their channel.</p>
+        <p>Standard controllers have their standard names. Click a name, or
+        <span class="ui">Add name</span>, to type <span class="n">2</span>your own; <kbd>Return</kbd> takes it and
+        <kbd>Esc</kbd> leaves the old one. An empty name brings back the standard one. Names are
+        kept with the port, for each channel and controller.</p>
+        <p>An <b>NRPN</b> or <b>RPN</b>, which a device sends as several controllers, is one knob, such as
+        <span class="ui">NRPN 123</span> with a value from 0 to 16383. The number is the first select byte
+        (CC 99 or 101) times 128 plus the second (CC 98 or 100). CC 6, 38, 96 and 97 without a selected parameter are ordinary
+        knobs. Values are shown as the device sent them; from a MIDI 2.0 device they have
+        up to 32 bits.</p>
+        <p>Below the knobs <span class="n">3</span>are pitch bend, from the centre, channel pressure, and
+        the program, counted from 1. Each appears when it was received.</p>
+      </section>
+
+      <section id="main-clock">
+        <h2>The main clock</h2>
+        <p>All rolls follow one clock, so that their grids agree. (Left to right, rolls line up once
+        they scroll; while one fills, it begins with its own first note.) The
+        <span class="ui">Clock</span> menu in the toolbar chooses it. <span class="ui">Automatic</span> takes the
+        port that was heard first of those with a running clock; the open menu says which one that is. Or choose one of the ports that have
+        sent a clock. If the chosen clock is not running, the grid is in seconds until it is back.
+        Every panel keeps its own lamp and tempo.</p>
+      </section>
+
+      <section id="log">
+        <h2>The log</h2>
+        <p>The log icon of a panel shows its messages, the newest at the bottom: time of day, channel
+        (<b>Ch</b>), message and value. Notes have their number and name; velocity is the value.</p>
+        <figure class="fig">
+          <div class="view" style="--iw:1760;--ih:660">
+            <img src="assets/manual/log.png" alt="The log with a SysEx message and an opened NRPN line">
+            <span class="mark" style="--x:2;--y:60;--w:96;--h:25.6"><b>1</b></span>
+            <span class="mark side" style="--x:91.2;--y:48.6;--w:6;--h:7.4"><b>2</b></span>
+            <span class="mark side" style="--x:87.8;--y:86.2;--w:10.6;--h:8.6"><b>3</b></span>
+          </div>
+        </figure>
+        <dl class="controls">
+          <dt>Following</dt>
+          <dd>The log follows the newest messages. Scroll up, and it stays where you are while
+          new ones come. To follow again, scroll to the end or press
+          <span class="n">3</span><span class="ui">Newest</span>.</dd>
+          <dt><span class="n">1</span>Composed lines</dt>
+          <dd>An NRPN or RPN is one line. The arrow before it opens the controllers it was sent with.</dd>
+          <dt><span class="n">2</span>SysEx</dt>
+          <dd>Listed with its length and its bytes as hexadecimal numbers, with F0 and F7. The
+          log shows the first 64 bytes; <span class="ui">Copy</span> puts all of them on the clipboard.</dd>
+        </dl>
+        <p>Clock and Active Sensing are not in the log. The log of a muted panel stays as it was when
+        it was muted.</p>
+        <p>Where something is missing, the log says so:</p>
+        <figure class="fig" style="max-width:42rem">
+          <div class="view" style="--iw:1200;--ih:400">
+            <img src="assets/manual/markers.png" alt="Log lines for lost messages, an interruption and an unfinished SysEx message">
+          </div>
+          <figcaption>Lines made by a test that overloads a port on purpose.</figcaption>
+        </figure>
+        <dl class="controls">
+          <dt>Interruption</dt>
+          <dd>Nothing was received here: monitoring was stopped, the device was away, or it was connected anew.</dd>
+          <dt>… messages lost</dt>
+          <dd>That many messages came here faster than they could be taken in. What was sounding or unfinished ends at
+          this line. The panel and the Ports list show the sum since the last Reset.</dd>
+          <dt>SysEx, unfinished; SysEx fragment</dt>
+          <dd>A SysEx message without its end, or without its start. It is listed as far as it arrived.</dd>
+          <dt>content not kept</dt>
+          <dd>A SysEx message whose bytes were dropped for newer ones, or which alone is over the limit.</dd>
+        </dl>
+      </section>
+
+      <section id="follow">
+        <h2>Follow activity</h2>
+        <p>While monitoring runs, the canvas scrolls to the panel that received the newest message, at most once a
+        second. When you scroll yourself, it waits for two seconds. Clocks, muted panels, hidden
+        panels and filtered messages do not count. Turn it on in the toolbar or with
+        <span class="ui">Monitor › Follow Activity</span>; it is remembered.</p>
+      </section>
+
+      <section id="settings">
+        <h2>Settings and sleep</h2>
+        <figure class="fig" style="max-width:30rem">
+          <div class="view" style="--iw:960;--ih:468">
+            <img src="assets/manual/settings.png" alt="The settings window">
+          </div>
+        </figure>
+        <p><span class="ui">MidiWatch › Settings…</span> (<kbd>⌘</kbd> <kbd>,</kbd>) has two things:</p>
+        <dl class="controls">
+          <dt>Keep display awake while monitoring</dt>
+          <dd>Off at first. Turn it on when the window is to stay visible on a studio display.</dd>
+          <dt>Check for Updates…</dt>
+          <dd>See <a href="#updates">Updates</a>.</dd>
+        </dl>
+        <p>While monitoring, the Mac does not go to sleep by itself, as it would receive nothing then; its
+        display may. If you put it to sleep yourself, nothing is received until it wakes. When monitoring is stopped,
+        the Mac and its display sleep as set in System Settings.</p>
+        <h3 id="file">The settings file</h3>
+        <p>The selection, names, filters and everything you have set are in
+        <code>~/Library/Application Support/MidiWatch/settings.json</code>. They are saved by themselves.
+        What was received is not saved: it is gone when you quit.</p>
+      </section>
+
+      <section id="shortcuts">
+        <h2>Menus and shortcuts</h2>
+        <dl class="controls">
+          <dt>MidiWatch › Check for Updates…</dt>
+          <dd>Asks at once whether there is a newer version.</dd>
+          <dt>MidiWatch › Settings… (<kbd>⌘</kbd> <kbd>,</kbd>)</dt>
+          <dd>Opens the settings window.</dd>
+          <dt>Monitor › Start Monitoring, Stop Monitoring (<kbd>⌘</kbd> <kbd>Return</kbd>)</dt>
+          <dd>One item that does what is possible now.</dd>
+          <dt>Monitor › Reset (<kbd>⌘</kbd> <kbd>R</kbd>)</dt>
+          <dd>The same as the button.</dd>
+          <dt>Monitor › Follow Activity</dt>
+          <dd>The same as the button.</dd>
+          <dt>View › Show Sidebar, Hide Sidebar (<kbd>⌃</kbd> <kbd>⌘</kbd> <kbd>S</kbd>)</dt>
+          <dd>The Ports list. Full screen is the standard one of macOS.</dd>
+        </dl>
+      </section>
+
+      <section id="limits">
+        <h2>Limits</h2>
+        <ul>
+          <li><b>History.</b> For each port the last 100,000 messages are kept, and 16 MB of SysEx
+          content; the oldest go first.
+          Clock and Active Sensing are not kept.</li>
+          <li><b>Only what reaches the Mac.</b> MidiWatch sees what arrives at the Mac's MIDI inputs. What a MIDI
+          interface does not route to the Mac cannot be shown, nor what other programs send to a device.</li>
+          <li><b>MIDI 1.0 and 2.0.</b> Each port is read in its own protocol. If a port changes its protocol while it plays,
+          macOS drops the messages of that moment; then it goes on, after an
+          <span class="ui">Interruption</span>. Per-note controllers, per-note pitch bend, relative controllers and
+          8-bit SysEx are in the log only, as <span class="ui">Other</span> with their data.</li>
+          <li><b>A port under another name.</b> A port is known by its ID in macOS. If that changes, for
+          instance at another USB socket, it is recognised by its name and its device's name. If
+          the device's name changed too, it is a new port: select it again.</li>
+          <li><b>Devices of the same name.</b> Two equal controllers are one group in the Ports list. If they also get
+          new IDs, MidiWatch does not guess which is which. Give their ports names of your own.</li>
+          <li><b>Two copies of the app</b> use the same settings file; what is saved last wins. Run
+          one.</li>
+          <li><b>Tempo.</b> Very uneven clocks, as from a program that sends them in large audio
+          buffers, may show no tempo for a while or a wrong one.</li>
+          <li><b>Many knobs.</b> A port that sends hundreds of different controllers makes hundreds of knobs, which makes
+          drawing slow and takes memory. Receiving goes on; filter out CC / NRPN or hide the panel.</li>
+        </ul>
+      </section>
+
+      <section id="trouble">
+        <h2>Troubleshooting</h2>
+        <dl class="controls">
+          <dt>Start cannot be pressed</dt>
+          <dd>No port is selected. Select one in the Ports list.</dd>
+          <dt>A selected port has no panel</dt>
+          <dd>Nothing to show has come from it yet. If its lamp in the Ports list lights, its
+          messages are filtered out: look at its filter. If the lamp stays dark, the device sends nothing to the Mac, or it sends
+          only Active Sensing. Check that monitoring is on.</dd>
+          <dt>Offline</dt>
+          <dd>The device is unplugged or switched off. Its panel is dimmed and its notes have ended. It goes on by itself when the device is back.</dd>
+          <dt>Not connected</dt>
+          <dd>The port is there, but macOS did not let MidiWatch connect to it. MidiWatch tries again
+          every second. If it stays, unplug the device and plug it in, or quit and open MidiWatch.</dd>
+          <dt>… messages lost</dt>
+          <dd>Messages came faster than they could be taken in. Each port has room for 32,768 waiting packets, so
+          this means an extreme flood or a Mac that was stuck. The log shows where it was. Reset
+          clears the number.</dd>
+          <dt>The canvas is empty and says that all panels are hidden</dt>
+          <dd>Click a strip at the bottom of the window.</dd>
+          <dt>MidiWatch started with default settings</dt>
+          <dd>A line above the panels says so when the settings file was damaged, or of a newer version. The file is kept
+          as <code>settings.json.bad</code> (or <code>.bad.2</code> and so on) in the same folder;
+          <span class="ui">Show in Finder</span> shows it. If it could not even be read, it stays in its
+          place until new settings are saved. To use it again, quit MidiWatch, put the repaired file back as
+          <code>settings.json</code>, and open MidiWatch.</dd>
+        </dl>
       </section>
 
       <section id="updates">

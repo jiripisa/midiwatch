@@ -39,18 +39,38 @@
       <span class="meta">Version 0.1.0 for macOS 27 or later. <a href="manual.html">Read the manual</a>.</span>
     </div>
     <figure class="shot">
-      <img src="assets/midiwatch-window.png" alt="The MidiWatch window" width="1400">
+      <img src="assets/midiwatch-window.png" alt="The MidiWatch window with the panels of four ports" width="1400" height="1000">
     </figure>
   </div>
 
   <section id="features">
     <div class="wrap">
       <h2>What it does</h2>
-      <!-- FILL: two to four short feature blocks from what the user said the app is for. -->
-      <div class="grid">
+      <div class="grid wide">
         <div>
-          <h3>MidiWatch</h3>
-          <p>See every MIDI message your devices send.</p>
+          <h3>Every device at a glance</h3>
+          <p>Each port you select gets a panel when its first message arrives: lit keys in the
+          proportions of a real piano, a section for each channel and one for all of them, the tempo,
+          play and stop. Panels keep their places. Hide the ones you do not need now, and each becomes
+          a strip with an activity lamp.</p>
+        </div>
+        <div>
+          <h3>Find out what a control sends</h3>
+          <p>Turn a knob and see its number and value: each CC gets a knob of its own, and an NRPN or RPN
+          is put together into one. The log lists each message with its time, and opens a composed line into the
+          raw controllers it was sent with. SysEx is there with its bytes.</p>
+        </div>
+        <div>
+          <h3>Piano rolls with a beat grid</h3>
+          <p>Open a roll for a channel or for a whole port, rising from the keys or left to right, over 2 to 32
+          seconds. The length of a trail is the gate, its brightness the velocity. The grids follow one
+          clock that you choose. After Stop you can scroll back.</p>
+        </div>
+        <div>
+          <h3>It only listens</h3>
+          <p>MidiWatch never sends MIDI. Each port is read in its own protocol, MIDI 1.0 or 2.0, so values
+          stay as the device sent them. The last 100,000 messages and 16 MB of SysEx are kept for each
+          port. If messages come faster than they can be taken in, the panel and the log say how many were lost.</p>
         </div>
       </div>
     </div>

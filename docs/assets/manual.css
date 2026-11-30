@@ -67,8 +67,15 @@ dl.controls dd { margin: .2rem 0 0; }
   background: var(--accent); color: var(--accent-ink);
   font: 700 .74rem/1.4rem ui-monospace, monospace; text-align: center;
 }
+/* The number beside the mark, where it would cover a control. */
+.mark.low b { top: calc(100% + 2px); left: 50%; transform: translateX(-50%); }
+.mark.in b { top: 50%; left: auto; right: 6px; transform: translateY(-50%); }
+.mark.side b { top: 50%; left: auto; right: calc(100% + 4px); transform: translateY(-50%); }
 .fig figcaption { margin-top: .9rem; color: var(--ink3); font-size: .92rem; max-width: var(--measure); }
 
+@media (max-width: 640px) {
+  .mark b { top: -.5rem; left: -.35rem; min-width: 1.05rem; height: 1.05rem; padding: 0 .2rem; font-size: .6rem; line-height: 1.05rem; }
+}
 @media (max-width: 1000px) {
   .layout { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
   .toc { position: static; max-height: none; border: 1px solid var(--line); border-radius: 8px; padding: 1rem; }
