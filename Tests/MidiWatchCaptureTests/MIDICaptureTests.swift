@@ -489,14 +489,15 @@ struct MIDICaptureTests {
     }
 
     @Test("A capture that goes away leaves no connection behind")
-    func captureGoesAway() throws {
+    func captureGoesAway() async throws {
         let source = TestSource(._1_0)
         defer { source.dispose() }
         var capture: MIDICapture? = MIDICapture {}
         let ring = try #require(capture).connect(source.id)
         weak let gone = capture
         capture = nil
-        #expect(gone == nil)
+        // A notification, as of the source that was just made, may be handled on its queue.
+        #expect(await waitUntil { gone == nil })
         source.send([[0x20B0_0101]])
         #expect(collect(ring, 1, timeout: .milliseconds(200)).isEmpty)
     }
