@@ -88,4 +88,10 @@ final class TestSource: @unchecked Sendable {
         let status = MIDIObjectSetIntegerProperty(endpoint, kMIDIPropertyProtocolID, value.rawValue)
         precondition(status == noErr, "protocol not set: \(status)")
     }
+
+    /// What a driver does with the endpoints of a device that is unplugged: they stay, and are offline.
+    func setOffline(_ isOffline: Bool) {
+        let status = MIDIObjectSetIntegerProperty(endpoint, kMIDIPropertyOffline, isOffline ? 1 : 0)
+        precondition(status == noErr, "not set offline: \(status)")
+    }
 }

@@ -25,7 +25,7 @@ public enum CaptureError: Error, Equatable {
 public enum LinkStatus: Sendable {
     /// What the source sends arrives in the ring.
     case linked
-    /// The source is away; it is linked again when it comes back.
+    /// The source is away or offline; it is linked again when it comes back.
     case waiting
     /// The source is there but could not be linked, so nothing arrives. `connect` tries again.
     case failed

@@ -20,7 +20,7 @@ public enum MIDISources {
             id: PortID(rawValue: id),
             portName: portName ?? deviceName ?? "MIDI source",
             deviceName: deviceName ?? "MIDI source",
-            isOnline: endpoint.integer(kMIDIPropertyOffline) != 1
+            isOnline: isOnline(endpoint)
         )
     }
 
@@ -33,12 +33,21 @@ public enum MIDISources {
         return device
     }
 
-    static func endpoint(_ port: PortID) -> MIDIEndpointRef? {
+    /// Also of a source that is offline, so that nothing can come from it.
+    static func exists(_ port: PortID) -> Bool { find(port) != nil }
+
+    /// Nil when the source is away. CoreMIDI may keep the endpoints of a device that is unplugged; then
+    /// they are offline, and what is sent meanwhile is lost just the same.
+    static func endpoint(_ port: PortID) -> MIDIEndpointRef? { find(port).flatMap { isOnline($0) ? $0 : nil } }
+
+    private static func find(_ port: PortID) -> MIDIEndpointRef? {
         var object = MIDIObjectRef()
         var type = MIDIObjectType.other
         guard MIDIObjectFindByUniqueID(port.rawValue, &object, &type) == noErr, type == .source else { return nil }
         return object
     }
+
+    private static func isOnline(_ endpoint: MIDIEndpointRef) -> Bool { endpoint.integer(kMIDIPropertyOffline) != 1 }
 
     /// The protocol the source speaks; CoreMIDI converts what is read in the other one.
     static func nativeProtocol(of endpoint: MIDIEndpointRef) -> MIDIProtocolID {

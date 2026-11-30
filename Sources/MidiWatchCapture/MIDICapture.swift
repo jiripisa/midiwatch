@@ -80,7 +80,8 @@ public final class MIDICapture: CaptureSource {
         try state.withLock { state in
             try openIfNeeded(&state)
             // Before the ring is allocated, as callers may ask for an absent source again and again.
-            if state.connections[port] == nil, MIDISources.endpoint(port) == nil {
+            // One that is offline is not absent: it waits here, and is linked as soon as it is there.
+            if state.connections[port] == nil, !MIDISources.exists(port) {
                 throw CaptureError.sourceNotFound(port)
             }
             var connection = state.connections[port] ?? Connection()
@@ -170,8 +171,8 @@ public final class MIDICapture: CaptureSource {
 
     // MARK: Links
 
-    /// Makes the link match the source as it is now: its endpoint, which changes when it comes
-    /// back, and its protocol. A connection that is left without a link gets another try with the
+    /// Makes the link match the source as it is now: its endpoint, which goes away or offline with its
+    /// device and may be another one when that comes back, and its protocol. A connection that is left without a link gets another try with the
     /// next change, or when its port is connected again.
     private func update(_ connection: inout Connection, _ port: PortID, _ state: borrowing State) {
         connection.hasFailed = false

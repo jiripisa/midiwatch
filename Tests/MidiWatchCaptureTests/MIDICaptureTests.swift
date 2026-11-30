@@ -343,6 +343,94 @@ struct MIDICaptureTests {
         #expect(collect(ring, 2).map(words) == [[], [0x40B0_4A00, 0x8765_4321]])
     }
 
+    @Test("A source that goes offline and keeps its endpoint is linked anew when it is back, with a boundary")
+    func offlineAndBack() async throws {
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let changes = Counter()
+        let capture = MIDICapture { changes.increment() }
+        let ring = try capture.connect(source.id)
+        source.send([[0x2090_3C64]])
+        #expect(collect(ring, 1).map(words) == [[0x2090_3C64]])
+        let gate = try #require(capture.gate(source.id))
+
+        source.setOffline(true)
+        try #require(await waitUntil { capture.linkStatus(source.id) == .waiting })
+        #expect(gate.enter() == nil)
+        #expect(MIDISources.all().first { $0.id == source.id }?.isOnline != true)
+        // Asking again does not link it.
+        #expect(try capture.connect(source.id) === ring)
+        #expect(capture.linkStatus(source.id) == .waiting)
+
+        source.setOffline(false)
+        #expect(await waitUntil { capture.linkStatus(source.id) == .linked })
+        source.send([[0x20B0_4A05]])
+        #expect(collect(ring, 2).map(words) == [[], [0x20B0_4A05]])
+        #expect(changes.value > 0)
+    }
+
+    @Test("A source that is offline when it is connected waits, and is linked by itself when it is there")
+    func connectWhileOffline() async throws {
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        source.setOffline(true)
+        let capture = MIDICapture {}
+        let ring = try capture.connect(source.id)
+        #expect(capture.linkStatus(source.id) == .waiting)
+        source.setOffline(false)
+        #expect(await waitUntil { capture.linkStatus(source.id) == .linked })
+        source.send([[0x20B0_0101]])
+        // No boundary: this is the first link.
+        #expect(collect(ring, 1).map(words) == [[0x20B0_0101]])
+    }
+
+    @Test("Unplugging a device that keeps its endpoint leaves an interruption in the log and ends its notes")
+    func offlineInTheLog() async throws {
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        // As the app has it: the engine hears of sources that come and go from the list of sources.
+        let capture = MIDICapture {}
+        let engine = MonitorEngine(capture: capture)
+        engine.setSelection([source.id])
+        engine.start()
+        #expect(engine.summary(source.id)?.isOnline == true)
+        source.send([[0x2090_3C64]])
+        #expect(await waitUntil { engine.count(source.id) == 1 })
+
+        source.setOffline(true)
+        #expect(await waitUntil { capture.linkStatus(source.id) == .waiting })
+        engine.portDisappeared(source.id)
+        #expect(engine.summary(source.id)?.isOnline == false)
+        #expect(engine.read(source.id) { $0.notes.sounding().isEmpty } == true)
+
+        source.setOffline(false)
+        #expect(await waitUntil { capture.linkStatus(source.id) == .linked })
+        engine.portReappeared(source.id)
+        #expect(engine.summary(source.id)?.isOnline == true)
+        source.send([[0x20B0_4A05]])
+        #expect(await waitUntil { engine.count(source.id) == 3 })
+        let lines = engine.lines(source.id).map { $0.isGap ? "GAP" : Formatting.log($0).message }
+        #expect(lines == ["Note on 60 (C4)", "GAP", "CC 74"])
+    }
+
+    @Test("The engine shows a port offline that was selected while it was, until it is there")
+    func selectedWhileOffline() async throws {
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        source.setOffline(true)
+        let capture = MIDICapture {}
+        let engine = MonitorEngine(capture: capture)
+        engine.setSelection([source.id])
+        engine.start()
+        let summary = try #require(engine.summary(source.id))
+        #expect(!summary.isOnline && !summary.linkFailed)
+        source.setOffline(false)
+        // Without anyone telling the engine.
+        #expect(await waitUntil { engine.summary(source.id)?.isOnline == true })
+        source.send([[0x20B0_4A05]])
+        #expect(await waitUntil { engine.count(source.id) == 1 })
+    }
+
     @Test("Connecting and disconnecting under a flood of messages is safe")
     func connectUnderLoad() throws {
         let source = TestSource(._1_0)
