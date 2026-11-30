@@ -58,13 +58,14 @@ struct ClockTrackerTests {
         }
     }
 
-    @Test("a tempo change shows up once 25 ticks have arrived at the new tempo")
+    @Test("a clear tempo change shows up once 25 ticks have arrived at the new tempo")
     func tempoChange() throws {
         var c = ClockTracker()
         let t = feed(&c, bpm: 120, ticks: 100, from: 0)
         let interval = 60.0 / (90 * 24)
         var time = t
-        for _ in 0..<25 {
+        // The first one still belongs to the old tempo as well.
+        for _ in 0..<26 {
             c.tick(at: time)
             time += interval
         }
@@ -368,5 +369,138 @@ struct ClockTrackerTests {
         #expect(c.position?.bar == 1 && c.position?.beat == 2)
         let bpm = try #require(c.bpm(now: t))
         #expect(bpm.isFinite && bpm > 0)
+    }
+
+    // MARK: Steady tempo
+
+    struct Hardware: Sendable, CustomTestStringConvertible {
+        let bpm: Double, grid: Double, jitter: Double
+        var testDescription: String { "\(bpm) BPM, \(grid * 1000) ms grid, \(jitter * 1000) ms jitter" }
+    }
+
+    /// Whole tempos, and some halfway between two tenths.
+    nonisolated static let hardware = [(0.001, 0.0003), (0.000125, 0.0005)].flatMap { grid, jitter in
+        [120, 128, 140, 174, 120.05, 127.95].map { Hardware(bpm: $0, grid: grid, jitter: jitter) }
+    }
+
+    /// The tempo at each tick of a device that keeps time on a grid, `tempo` giving its BPM by time.
+    private func shown(
+        grid: Double, jitter: Double, seconds: Double, into c: inout ClockTracker, from: Double = 100,
+        seed: UInt64 = 7, tempo: (Double) -> Double
+    ) -> [(time: Double, bpm: Double?)] {
+        var rng = SeededRandom(state: seed)
+        var ideal = 0.0
+        var result: [(Double, Double?)] = []
+        while ideal < seconds {
+            let time = from + (ideal / grid).rounded(.down) * grid + (rng.next() * 2 - 1) * jitter
+            c.tick(at: time)
+            result.append((ideal, c.shownBPM(now: time)))
+            ideal += 60 / (tempo(ideal) * 24)
+        }
+        return result
+    }
+
+    @Test("a clock with the jitter of hardware shows its tempo, and keeps to it", arguments: hardware)
+    func steadyWithJitter(_ device: Hardware) {
+        var c = ClockTracker()
+        let shown = shown(grid: device.grid, jitter: device.jitter, seconds: 120, into: &c) { _ in device.bpm }
+        // While the first four beats fill the window, a beat's worth of ticks is less exact.
+        let filled = shown.dropFirst(97)
+        #expect(shown.prefix(24).allSatisfy { $0.bpm == nil })
+        #expect(shown.dropFirst(24).allSatisfy { $0.bpm.map { abs($0 - device.bpm) < 0.3 } ?? false })
+        #expect(filled.allSatisfy { abs(($0.bpm ?? 0) - device.bpm) < 0.1001 })
+        let changes = zip(filled, filled.dropFirst()).filter { $0.bpm != $1.bpm }.map(\.1.time)
+        let most = changes.map { start in changes.count { $0 >= start && $0 < start + 1 } }.max() ?? 0
+        #expect(most <= 1, "\(changes.count) changes in all")
+        let exact = filled.count { abs(($0.bpm ?? 0) - device.bpm) < 0.051 }
+        #expect(Double(exact) > 0.95 * Double(filled.count), "the true value for \(exact) of \(filled.count) ticks")
+    }
+
+    @Test("a jump of the tempo is shown within two beats, without values in between", arguments: [(120.0, 140.0), (140, 120), (90, 174), (174, 90)])
+    func tempoJump(_ before: Double, _ after: Double) {
+        var c = ClockTracker()
+        let shown = shown(grid: 0.001, jitter: 0.0003, seconds: 20, into: &c) { $0 < 10 ? before : after }
+        for (time, bpm) in shown where time > 3 {
+            let bpm = bpm ?? 0
+            let isOld = abs(bpm - before) < 0.3, isNew = abs(bpm - after) < 0.3
+            #expect(time < 10 ? isOld : time > 10 + 2 * 60 / after ? isNew : isOld || isNew, "\(bpm) at \(time) s")
+        }
+        #expect(abs((shown.last?.bpm ?? 0) - after) < 0.1001)
+    }
+
+    @Test("a slow ramp is followed")
+    func tempoRamp() {
+        var c = ClockTracker()
+        // 120 to 140 in 40 s.
+        let tempo: (Double) -> Double = { 120 + min(max($0 - 10, 0), 40) / 2 }
+        let shown = shown(grid: 0.001, jitter: 0.0003, seconds: 60, into: &c, tempo: tempo)
+        for (time, bpm) in shown where time > 3 {
+            #expect(abs((bpm ?? 0) - tempo(time)) < 1, "\(bpm ?? 0) at \(time) s")
+        }
+        #expect(abs((shown.last?.bpm ?? 0) - 140) < 0.1001)
+    }
+
+    @Test("ticks that fail to come for less than a second, or a late one, do not skew the tempo")
+    func shortDropout() {
+        var c = ClockTracker()
+        let t = feed(&c, bpm: 120, ticks: 200, from: 0)
+        // Half a second and a bit is missing.
+        var time = t + 0.507
+        for _ in 0..<200 {
+            c.tick(at: time)
+            #expect(abs((c.shownBPM(now: time) ?? 0) - 120) < 0.1001, "\(time - t) s")
+            time += 60.0 / 2880
+        }
+        c.tick(at: time + 0.004)
+        for tick in 1..<200 {
+            c.tick(at: time + Double(tick) * 60.0 / 2880)
+            #expect(abs((c.shownBPM(now: time) ?? 0) - 120) < 0.1001)
+        }
+    }
+
+    @Test("ticks held up and then sent at once do not skew the tempo for long")
+    func heldUpTicks() {
+        var c = ClockTracker()
+        var t = feed(&c, bpm: 120, ticks: 200, from: 0)
+        let interval = 60.0 / 2880
+        for _ in 0..<5 {
+            for tick in 0..<96 {
+                // The last four come with the fifth.
+                let time = t + Double(max(tick, 4)) * interval
+                c.tick(at: time)
+                #expect(abs((c.shownBPM(now: time) ?? 0) - 120) < 1, "\(tick)")
+            }
+            t += 96 * interval
+        }
+        t = feed(&c, bpm: 120, ticks: 97, from: t)
+        #expect(c.shownBPM(now: t) == 120)
+    }
+
+    @Test("Start after a stop measures the tempo anew, and shows the old one until it has")
+    func startMeasuresAnew() throws {
+        var c = ClockTracker()
+        c.start(at: 0)
+        var t = feed(&c, bpm: 120, ticks: 200, from: 0)
+        c.stop(at: t)
+        c.start(at: t)
+        // Too small a change to be seen at once.
+        t = feed(&c, bpm: 120.5, ticks: 24, from: t)
+        #expect(c.shownBPM(now: t) == 120)
+        t = feed(&c, bpm: 120.5, ticks: 1, from: t)
+        #expect(c.shownBPM(now: t) == 120.5)
+    }
+
+    @Test("the tempo does not move the beats")
+    func beatsUseTicks() {
+        var c = ClockTracker()
+        c.start(at: 0)
+        var t = feed(&c, bpm: 120, ticks: 24 * 4, from: 0)
+        t = feed(&c, bpm: 140, ticks: 24 * 4, from: t)
+        let beats = c.beats(in: 0...t)
+        #expect(beats.count == 8)
+        for (n, beat) in beats.enumerated() {
+            let expected = n <= 4 ? Double(n) * 0.5 : 2 + Double(n - 4) * 60 / 140
+            #expect(abs(beat.time - expected) < 1e-9)
+        }
     }
 }

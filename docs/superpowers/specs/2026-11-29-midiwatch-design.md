@@ -72,7 +72,7 @@ Anti-goals [C]: losing messages silently; slow drawing affecting capture; conver
 - [A] Pitch bend, aftertouch and program change have small indicators of their own; polyphonic aftertouch changes key brightness.
 
 **Clock and transport**
-- [U] With incoming clock the panel shows BPM and a lit lamp. [A] The lamp blinks on the beat and goes dark after 1 s without clock. [C] BPM is computed from CoreMIDI timestamps, averaged over one beat (24 ticks), with one decimal.
+- [U] With incoming clock the panel shows BPM and a lit lamp. [A] The lamp blinks on the beat and goes dark after 1 s without clock. [C] BPM is computed from CoreMIDI timestamps, averaged over four beats (the line through the last 97 ticks; from 25 ticks on while it fills), with one decimal. A gap, a Start and a clear tempo change begin anew; the last tempo stays until there is another one.
 - [U] Play, stop and similar messages appear as icons or lit symbols. [A] Play or Stop stays lit, Continue flashes as Play, Song Position shows as bar/beat ([C] 4/4 assumed).
 
 **Log**

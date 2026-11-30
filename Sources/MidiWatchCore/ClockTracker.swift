@@ -12,7 +12,18 @@ public enum Transport: Equatable, Sendable {
 public struct ClockTracker: Sendable {
     static let ticksPerBeat = 24
     static let beatsPerBar = 4
-    static let bpmWindowTicks = ticksPerBeat + 1
+    /// The tempo is that of the line through the ticks of the last four beats. It needs one beat.
+    static let bpmWindowTicks = 4 * ticksPerBeat + 1
+    static let bpmMinimumTicks = ticksPerBeat + 1
+    /// That many ticks in a row off the line of those before them, by more than that part of its
+    /// interval and to one side, have another tempo, or came after others failed to come.
+    static let breakTicks = 6
+    static let breakDistance = 0.25
+    /// The line that a break is seen against needs so many.
+    static let lineTicks = 12
+    /// The shown tempo stays until the measured one is farther from it. More than half of the 0.1 it is
+    /// rounded to, or it would flicker at a tempo halfway between two such values.
+    static let shownTolerance = 0.08
     static let runningTimeout = 1.0
     static let flashDuration = 0.1
     /// Two hours at 300 BPM.
@@ -41,9 +52,11 @@ public struct ClockTracker: Sendable {
         positionKnown ? (bar: positionBar + 1, beat: positionBeat + 1) : nil
     }
 
-    // Tempo.
+    // Tempo. While a new window fills, `tempo` is the one before.
     private var window: [Double] = []
     private var lastTick: Double?
+    private var tempo: Double?
+    private var shownTempo: Double?
 
     /// Where the ticks are within a beat: `phase` is the index of the next tick, `started` says
     /// whether the current beat has had its first tick.
@@ -85,10 +98,11 @@ public struct ClockTracker: Sendable {
     public mutating func tick(at time: Double) {
         if let last = lastTick, time - last > Self.runningTimeout {
             window.removeAll(keepingCapacity: true)
+            tempo = nil
+            shownTempo = nil
         }
-        window.append(time)
-        if window.count > Self.bpmWindowTicks { window.removeFirst() }
         lastTick = time
+        measureTempo(time)
 
         let playing = transport == .playing
         let step = playing ? song.step() : free.step()
@@ -102,6 +116,7 @@ public struct ClockTracker: Sendable {
     }
 
     public mutating func start(at time: Double) {
+        if transport != .playing { window.removeAll(keepingCapacity: true) }
         transport = .playing
         positionKnown = true
         positionBar = 0
@@ -135,14 +150,11 @@ public struct ClockTracker: Sendable {
 
     // MARK: Queries
 
-    /// 60 seconds per minute over the time of the last 24 tick intervals (one beat); nil with fewer than 25 ticks or when
-    /// the clock is not running.
-    public func bpm(now: Double) -> Double? {
-        guard isRunning(now: now), window.count == Self.bpmWindowTicks,
-              let first = window.first, let last = window.last, last > first else { return nil }
-        // 24 intervals are one beat, so the span in seconds is the length of one beat.
-        return 60.0 * Double(Self.bpmWindowTicks - 1) / Double(Self.ticksPerBeat) / (last - first)
-    }
+    /// As measured; nil with fewer than 25 ticks or when the clock is not running.
+    public func bpm(now: Double) -> Double? { isRunning(now: now) ? tempo : nil }
+
+    /// With one decimal, and steady: a difference smaller than that does not make it flicker.
+    public func shownBPM(now: Double) -> Double? { isRunning(now: now) ? shownTempo : nil }
 
     /// True while the last tick is at most one second old, whatever the transport says.
     public func isRunning(now: Double) -> Bool {
@@ -173,6 +185,48 @@ public struct ClockTracker: Sendable {
     }
 
     // MARK: Internals
+
+    private mutating func measureTempo(_ time: Double) {
+        window.append(time)
+        if window.count > Self.bpmWindowTicks { window.removeFirst() }
+        let isOff = endsOffLine()
+        if isOff.all { window.removeFirst(window.count - Self.breakTicks) }
+        // The last tick alone must not bend the line.
+        guard !isOff.last, window.count >= Self.bpmMinimumTicks else { return }
+        let interval = Self.line(window[...]).slope
+        guard interval > 0 else { return }
+        let new = 60 / (Double(Self.ticksPerBeat) * interval)
+        tempo = new
+        if let shown = shownTempo, abs(new - shown) <= Self.shownTolerance { return }
+        shownTempo = (new * 10).rounded() / 10
+    }
+
+    /// Whether the last tick, and all the last ones, are off the line of those before; see `breakTicks`.
+    private func endsOffLine() -> (last: Bool, all: Bool) {
+        let count = window.count - Self.breakTicks
+        guard count >= Self.lineTicks, let first = window.first, let last = window.last else { return (false, false) }
+        let line = Self.line(window[..<count])
+        func offset(_ index: Int) -> Double { window[index] - first - line.start - line.slope * Double(index) }
+        let distance = line.slope * Self.breakDistance
+        let side = offset(window.count - 1)
+        guard last > first, abs(side) > distance else { return (false, false) }
+        return (true, (count..<window.count).allSatisfy { offset($0) * (side < 0 ? -1 : 1) > distance })
+    }
+
+    /// By least squares: the interval of the ticks, and the time of the first one on the line, counted
+    /// from that of the first tick.
+    private static func line(_ ticks: ArraySlice<Double>) -> (slope: Double, start: Double) {
+        guard let first = ticks.first, ticks.count > 1 else { return (0, 0) }
+        let count = Double(ticks.count), middle = (count - 1) / 2
+        var sum = 0.0, product = 0.0, index = 0.0
+        for time in ticks {
+            sum += time - first
+            product += (index - middle) * (time - first)
+            index += 1
+        }
+        let slope = product / (count * (count * count - 1) / 12)
+        return (slope, sum / count - slope * middle)
+    }
 
     private mutating func advancePosition() {
         positionBeat += 1

@@ -190,7 +190,7 @@ public struct ClockDisplay: Equatable, Sendable {
     public init?(_ port: PortSnapshot, enabled: Set<MessageKind>, now: Double, isLive: Bool) {
         guard enabled.contains(.clock), port.seenKinds[.clock] != nil else { return nil }
         self.init(
-            bpm: port.clock.bpm(now: now).map { ($0 * 10).rounded() / 10 },
+            bpm: port.clock.shownBPM(now: now),
             isRunning: port.clock.isRunning(now: now),
             isOnBeat: isLive && port.clock.beatFlash(now: now)
         )

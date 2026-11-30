@@ -18,9 +18,10 @@ a finding. Start monitoring with the Start button; it never starts by itself.
 
 5. Play a Hapax pattern with notes on several channels. *See:* a panel appears with its first note;
    keys and trails in a colour for each channel, All with all of them, velocities as brightness. [ ]
-6. Start, stop and continue the Hapax clock at a tempo you know. *See:* about the tempo you
-   set, within a few tenths (it may flicker in the last digit), the lamp on the beat, the play and
-   stop symbols. Open two rolls. *See:* both grids agree. [ ]
+6. Start, stop and continue the Hapax clock at a tempo you know. *See:* the tempo you set, within
+   0.1 and steady, from a few beats after the clock began; the lamp on the beat, the play and stop
+   symbols. Change the tempo. *See:* the new one within two beats. Open two rolls. *See:* both grids
+   agree. [ ]
 7. Play the MIDI Cake. *See:* the same notes and gates as on the device, on its own panel. [ ]
 8. With the TEO-5 sending CC, turn its filter. *See:* a "CC" knob with the number in the TEO-5's
    manual moves with the hardware knob, and ends on the same value. [ ]
