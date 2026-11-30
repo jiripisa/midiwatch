@@ -111,6 +111,103 @@ struct LogTableTests {
         close()
     }
 
+    private func log(_ scroll: NSScrollView) throws -> LogModel { try #require(scroll as? LogScrollView).log }
+
+    /// At the true end, following it.
+    private func expectFollowing(_ scroll: NSScrollView, _ what: Comment) async throws {
+        let document = try document(scroll)
+        #expect(Double(document.frame.height) == document.stack.height && isAtEnd(scroll), what)
+        #expect(try log(scroll).isFollowing, what)
+        try await add(30)
+        await settle()
+        #expect(Double(document.frame.height) == document.stack.height && isAtEnd(scroll), what)
+        #expect(document.stack.height >= 200 * LogColumns.rowHeight, what)
+    }
+
+    @Test("Newest goes to the true end, also from far above and when nothing new came", arguments: [(2000.0, 100), (300, 100), (2000, 0), (300, 0)])
+    func newest(distance: Double, count: Int) async throws {
+        let scroll = try await open(1000)
+        scrollUp(scroll, by: distance)
+        await settle()
+        #expect(try !log(scroll).isFollowing)
+        if count > 0 { try await add(count) }
+        await settle()
+        try log(scroll).follow()
+        try await expectFollowing(scroll, "\(distance) points, \(count) rows")
+        close()
+    }
+
+    @Test("A jump to the end from far above arrives at the true end", arguments: ["scroller", "End key", "command"])
+    func jumpToEnd(how: String) async throws {
+        let scroll = try await open(1000)
+        scrollUp(scroll, by: 2000)
+        try await add(100)
+        await settle()
+        #expect(Double(try document(scroll).frame.height) < (try document(scroll).stack.height))
+        switch how {
+        case "scroller": scrollUp(scroll, by: -100_000)
+        case "command": (scroll as? LogScrollView)?.scrollToEndOfDocument(nil)
+        default:
+            let end = String(UnicodeScalar(NSEndFunctionKey)!)
+            let event = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .function, timestamp: 0, windowNumber: window.windowNumber,
+                context: nil, characters: end, charactersIgnoringModifiers: end, isARepeat: false, keyCode: 119
+            ))
+            try document(scroll).keyDown(with: event)
+        }
+        await settle()
+        try await expectFollowing(scroll, "\(how)")
+        close()
+    }
+
+    @Test("When the user begins to scroll, the document has its whole height")
+    func fitsForScrolling() async throws {
+        let scroll = try await open(1000)
+        scrollUp(scroll, by: 2000)
+        try await add(100)
+        await settle()
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        #expect(Double(try document(scroll).frame.height) == (try document(scroll).stack.height))
+        close()
+    }
+
+    @Test("Rows that go below leave no blank strip", arguments: [5.0, 12, 30])
+    func noBlankStrip(distance: Double) async throws {
+        let scroll = try await open(300)
+        try await rig.deliver([(cc(99, 0), mach_absolute_time()), (cc(98, 1), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        scrollUp(scroll, by: distance)
+        await settle()
+        #expect(try !log(scroll).isFollowing)
+        // Claims the two above it: one row less.
+        try await rig.deliver([(cc(6, 3), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        #expect(Double(scroll.contentView.bounds.maxY) <= (try document(scroll).stack.height))
+        // With the end in view it follows again.
+        #expect(try log(scroll).isFollowing == isAtEnd(scroll))
+        close()
+    }
+
+    @Test("A row that closes at the end leaves no blank strip")
+    func noBlankStripAfterClosing() async throws {
+        let scroll = try await open(300)
+        try await rig.deliver([(cc(99, 0), mach_absolute_time()), (cc(98, 1), mach_absolute_time()), (cc(6, 3), mach_absolute_time())])
+        rig.model.refresh()
+        await settle()
+        let chevron = try #require(button(scroll, "Raw messages of NRPN 1"))
+        chevron.performClick(nil)
+        await settle()
+        scrollUp(scroll, by: -100_000)
+        scrollUp(scroll, by: 10)
+        await settle()
+        chevron.performClick(nil)
+        await settle()
+        #expect(Double(scroll.contentView.bounds.maxY) <= (try document(scroll).stack.height))
+        close()
+    }
+
     @Test("At the top an older page comes, and the rows in view stay")
     func older() async throws {
         let scroll = try await open(1000)

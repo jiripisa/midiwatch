@@ -60,6 +60,9 @@ final class LogDocument: NSView {
         if rows.removed.isEmpty, rows.prepended == 0 { fitIfNear() } else { fitHeight() }
     }
 
+    /// It has its whole height.
+    var isFitted: Bool { frame.height == stack.height }
+
     /// Nearer than this to its end the document has its whole height.
     private static let nearEnd = 500.0
 
@@ -77,7 +80,7 @@ final class LogDocument: NSView {
         showVisible(isChanged: true)
     }
 
-    private func fitHeight() {
+    func fitHeight() {
         if frame.height != stack.height { setFrameSize(CGSize(width: frame.width, height: stack.height)) }
     }
 
@@ -197,7 +200,9 @@ final class LogDocument: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     override func keyDown(with event: NSEvent) {
-        if let enclosingScrollView { enclosingScrollView.keyDown(with: event) } else { super.keyDown(with: event) }
+        guard let scroll = enclosingScrollView else { return super.keyDown(with: event) }
+        // The scroll view's own way goes, in steps, to where the end was.
+        if event.specialKey == .end { scroll.scrollToEndOfDocument(nil) } else { scroll.keyDown(with: event) }
     }
 
     override func isAccessibilityElement() -> Bool { true }

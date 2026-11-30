@@ -21,7 +21,7 @@ struct LogTable: NSViewRepresentable {
 final class LogScrollView: NSScrollView {
 
     let document: LogDocument
-    private let log: LogModel
+    let log: LogModel
     /// The rows move by themselves, not by the user.
     private var isAdjusting = false
 
@@ -38,6 +38,15 @@ final class LogScrollView: NSScrollView {
         NotificationCenter.default.addObserver(
             self, selector: #selector(moved), name: NSView.boundsDidChangeNotification, object: contentView
         )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(willScroll), name: NSScrollView.willStartLiveScrollNotification, object: self
+        )
+        log.onEnd = { [weak self] in
+            self?.adjust {
+                $0.scrollToEnd()
+                $0.document.showVisible()
+            }
+        }
         log.onChange = { [weak self] in self?.apply($0) }
         log.onRowChange = { [weak self] id in
             self?.adjust { $0.document.rowChanged(id) }
@@ -67,6 +76,8 @@ final class LogScrollView: NSScrollView {
             if view.log.isFollowing { view.scrollToEnd() }
             view.document.showVisible(isChanged: view.changesVisible(change))
         }
+        // The end may have come into view.
+        if !log.isFollowing, contentView.bounds.maxY >= document.frame.height, document.isFitted { reportScroll() }
     }
 
     /// Where `top` will be after a change, nil when it stays. To be called before the change is applied.
@@ -97,22 +108,41 @@ final class LogScrollView: NSScrollView {
 
     // MARK: Scrolling
 
+    /// As far as it goes.
     private func scroll(toY y: Double) {
-        let y = max(y, 0)
+        let y = max(min(y, document.frame.height - contentView.bounds.height), 0)
         guard contentView.bounds.minY != y else { return }
         contentView.scroll(to: CGPoint(x: 0, y: y))
         reflectScrolledClipView(contentView)
     }
 
     private func scrollToEnd() {
+        document.fitHeight()
         scroll(toY: document.frame.height - contentView.bounds.height)
     }
 
+    override func scrollToEndOfDocument(_ sender: Any?) {
+        log.follow()
+    }
+
+    /// Before the user scrolls, so that the end they see is the true one.
+    @objc private func willScroll() {
+        adjust { $0.document.fitHeight() }
+    }
+
     @objc private func moved() {
-        adjust { $0.document.fitIfNear() }
+        // To the end it had: what has come below it is to be shown, too.
+        let isAtOldEnd = !isAdjusting && !document.isFitted && contentView.bounds.maxY >= document.frame.height
+        adjust { view in
+            if isAtOldEnd { view.scrollToEnd() } else { view.document.fitIfNear() }
+        }
         document.showVisible()
+        if !isAdjusting { reportScroll() }
+    }
+
+    private func reportScroll() {
         let clip = contentView.bounds
-        guard !isAdjusting, !log.isEmpty, clip.height > 0 else { return }
+        guard !log.isEmpty, clip.height > 0 else { return }
         log.scrolled(to: LogScroll(offset: clip.minY, contentHeight: document.frame.height, height: clip.height))
     }
 

@@ -18,6 +18,8 @@ final class LogModel {
     @ObservationIgnored private(set) var expanded: [Int: [LogEntry]] = [:]
     /// Called after the rows have changed.
     @ObservationIgnored var onChange: (LogChange) -> Void = { _ in }
+    /// Called when it is to show its end, after the changes.
+    @ObservationIgnored var onEnd: () -> Void = {}
     /// Called after a row has another content.
     @ObservationIgnored var onRowChange: (_ id: Int) -> Void = { _ in }
     /// Takes a copied text.
@@ -114,6 +116,7 @@ final class LogModel {
     /// Shows the newest again.
     func follow() {
         changed(pager.follow(panel.logVersion, fetch))
+        onEnd()
     }
 
     /// Shows or hides the raw messages of a composed line.
