@@ -57,8 +57,9 @@ a finding. Start monitoring with the Start button; it never starts by itself.
 **Long run and the Mac**
 
 19. Let the display sleep (do not turn on "Keep display awake while monitoring" for this), wake it,
-    then put the Mac to sleep for a minute and wake it. *See:* monitoring goes on after each; after
-    the Mac's sleep the devices' ports come back by themselves, perhaps with an "Interruption". [ ]
+    then put the Mac to sleep for a minute with the Apple menu and wake it. *See:* monitoring goes on
+    after each; after the Mac's sleep the devices' ports come back by themselves, perhaps with an
+    "Interruption". (By itself the Mac does not go to sleep while MidiWatch monitors.) [ ]
 20. App Nap. The counters are compared with the virtual sources, so this needs the Xcode command
     line tools and `scripts/virtual-sources.swift` of the repository. Quit MidiWatch, then in Terminal:
     `open --env MIDIWATCH_FRAME_LOG="$HOME/midiwatch-log" /Applications/MidiWatch.app`

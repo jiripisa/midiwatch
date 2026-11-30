@@ -1,8 +1,8 @@
 import Foundation
 
-/// Keeps the system from slowing the app down while it monitors: App Nap would stall the engine,
-/// and messages would be lost. The system may still go to sleep, and the display too, unless
-/// `keepsDisplayAwake`.
+/// Keeps the system from slowing the app down while it monitors, and from going to sleep by itself: App
+/// Nap would stall the engine, and a Mac that sleeps receives nothing, so messages would be lost. The
+/// display may go to sleep, unless `keepsDisplayAwake`.
 @MainActor
 final class MonitoringActivity {
 
@@ -38,7 +38,7 @@ final class MonitoringActivity {
     }
 
     private func update() {
-        hold(&monitoring, isOn, [.userInitiatedAllowingIdleSystemSleep, .latencyCritical])
+        hold(&monitoring, isOn, [.userInitiated, .latencyCritical])
         hold(&display, isOn && keepsDisplayAwake, .idleDisplaySleepDisabled)
     }
 

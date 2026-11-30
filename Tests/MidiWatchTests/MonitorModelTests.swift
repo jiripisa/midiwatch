@@ -44,13 +44,14 @@ struct MonitorModelTests {
         withExtendedLifetime(first) {}
     }
 
-    @Test("Start and stop run the engine and keep the app from napping meanwhile, once")
+    @Test("Start and stop run the engine and keep the app from napping and the Mac from sleeping meanwhile, once")
     func activity() {
         let rig = Rig()
         rig.model.start()
         rig.model.start()
         #expect(rig.model.isRunning && rig.engine.isRunning && rig.capture.connected == [portA, portB])
-        #expect(rig.holdsBegun == [[.userInitiatedAllowingIdleSystemSleep, .latencyCritical]] && rig.holdsEnded == 0)
+        #expect(rig.holdsBegun == [[.userInitiated, .latencyCritical]] && rig.holdsEnded == 0)
+        #expect(rig.holdsBegun[0].contains(.idleSystemSleepDisabled) && !rig.holdsBegun[0].contains(.idleDisplaySleepDisabled))
         rig.model.stop()
         rig.model.stop()
         #expect(!rig.model.isRunning && !rig.engine.isRunning && rig.capture.connected.isEmpty)
@@ -253,6 +254,22 @@ struct MonitorModelTests {
         try await Task.sleep(for: .milliseconds(250))
         rig.model.refresh()
         #expect(rig.panel()?.isActive == false && rig.section(one)?.isActive == false && rig.model.activePorts.isEmpty)
+    }
+
+    @Test("A clock lights a port's lamp in the list, and not the one of its strip; nor do filtered messages")
+    func stripLamp() async throws {
+        let rig = Rig.running {
+            $0[portA].isHidden = true
+            $0[portA].enabledKinds.remove(.notes)
+        }
+        try await rig.send(cc(74, 5))
+        try await Task.sleep(for: .milliseconds(250))
+        try await rig.sendClock()
+        #expect(rig.model.activePorts == [portA] && rig.panel()?.isActive == false && rig.panel()?.lampValue == "Quiet")
+        try await rig.send(noteOn(60))
+        #expect(rig.model.activePorts == [portA] && rig.panel()?.isActive == false)
+        try await rig.send(0x10FA_0000)
+        #expect(rig.panel()?.isActive == true && rig.panel()?.lampValue == "Receiving")
     }
 
     @Test("Deselecting a port removes its panel, also while stopped", arguments: [true, false])

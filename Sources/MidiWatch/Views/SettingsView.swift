@@ -11,7 +11,7 @@ struct SettingsView: View {
             Section {
                 Toggle(isOn: $model.settings.keepDisplayAwake) {
                     Text("Keep display awake while monitoring")
-                    Text("When monitoring is stopped, the display sleeps as set in System Settings.")
+                    Text("The Mac itself stays awake while monitoring. When monitoring is stopped, both sleep as set in System Settings.")
                 }
             }
             Section("Updates") {

@@ -114,7 +114,7 @@ final class PanelModel: Identifiable {
     private(set) var hasClock = false
     private(set) var hasTransport = false
     private(set) var hasPosition = false
-    /// The activity lamp; dark while muted.
+    /// The lamp of its strip; dark while muted. A clock does not light it, see `shownActivity`.
     private(set) var isActive = false
     /// The port uses more than one UMP group, so a channel's group is shown.
     private(set) var showsGroups = false
@@ -232,7 +232,7 @@ final class PanelModel: Identifiable {
     func updateTime(now: Double, isRunning: Bool) {
         let isLive = isRunning && frozen == nil
         let port = frozen?.port ?? live, shownNow = frozen?.time.now ?? now
-        isActive = isLive && ActivityLamp.isLit(lastActivity: lastActivity, now: now)
+        isActive = isLive && ActivityLamp.isLit(lastActivity: shownActivity, now: now)
         clock = ClockDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
         transport = TransportDisplay(port, enabled: settings.enabledKinds, now: shownNow, isLive: isLive)
         hasClock = clock != nil

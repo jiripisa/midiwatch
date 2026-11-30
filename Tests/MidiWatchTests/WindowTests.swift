@@ -327,7 +327,7 @@ struct WindowTests {
         try await rig.send(cc(1, 2))
         #expect(rig.model.scrollRequest == nil, "muted")
         try await rig.sendClock(to: portB)
-        #expect(rig.model.scrollRequest == nil && rig.panel(portB)?.isActive == true, "clock")
+        #expect(rig.model.scrollRequest == nil && rig.model.activePorts.contains(portB), "clock")
         rig.model.settings[portB].enabledKinds = [.clock, .controllers]
         try await rig.send(noteOn(60), to: portB)
         #expect(rig.model.scrollRequest == nil, "filtered")

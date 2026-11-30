@@ -35,14 +35,14 @@ Anti-goals [C]: losing messages silently; slow drawing affecting capture; conver
 | Action | What is shown | What keeps running |
 |---|---|---|
 | Mute [U/A] | the panel/section stays, nothing in it changes | capture and state; after unmute the keys and knobs are right at once |
-| Hide [U/A] | minimised to a strip with an activity lamp | everything |
+| Hide [U/A] | minimised to a strip with an activity lamp ([C] a clock alone does not light it, as it would never go out) | everything |
 | Filter [U/A] | selected message types disappear | capture; enabling a type brings its history back |
 | Stop [U/A] | the canvas freezes, sounding notes are ended | nothing is captured |
 | Reset [U/A] | empty canvas; panels return with the next message | monitoring if it was on; names and settings stay |
 
 [A] Monitoring captures everything from the selected ports. Mute, filter and hide change only what is visible.
 
-[U] The app does not start with the computer, and launching it does not start monitoring: it waits until the user presses Start. The saved port selection is restored. [C] A setting "Keep display awake while monitoring" is off by default; full screen is the standard macOS one.
+[U] The app does not start with the computer, and launching it does not start monitoring: it waits until the user presses Start. The saved port selection is restored. [C] While monitoring, the Mac does not go to sleep by itself, as it would receive nothing then; its display may (controller's ruling, 2026-11-30: no message may be lost). [C] A setting "Keep display awake while monitoring" is off by default; full screen is the standard macOS one.
 
 [C] Restarting after Stop continues in the same panels; the log marks the gap. Reset also clears history.
 
