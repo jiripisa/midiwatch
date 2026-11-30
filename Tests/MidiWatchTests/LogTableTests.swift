@@ -39,15 +39,21 @@ struct LogTableTests {
         rig.model.refresh()
     }
 
-    /// Lets the log ask for what is new, and the window lay it out.
+    /// Waits until the log has the newest entry, as far as it takes new ones, and the window has laid it out.
     private func settle() async {
-        for _ in 0..<3 {
-            try? await Task.sleep(for: .seconds(LogModel.interval))
-            spin()
+        let newest = rig.model.log(portA, limit: 1).first?.id
+        let deadline = ContinuousClock.now + .seconds(4 * LogModel.interval)
+        while ContinuousClock.now < deadline {
+            // Lets the tasks of the log run.
+            try? await Task.sleep(for: .milliseconds(5))
+            spin(0.005)
+            let log = window.contentView.flatMap(scrollView).flatMap { ($0 as? LogScrollView)?.log }
+            if let log, log.pager.rows.last?.id == newest { break }
         }
+        spin(0.03)
     }
 
-    private func spin() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.05)) }
+    private func spin(_ seconds: Double) { RunLoop.current.run(until: Date(timeIntervalSinceNow: seconds)) }
 
     private func scrollView(in view: NSView) -> NSScrollView? {
         view as? NSScrollView ?? view.subviews.lazy.compactMap(scrollView).first
