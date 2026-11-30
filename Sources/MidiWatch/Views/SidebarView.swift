@@ -136,7 +136,7 @@ private struct PortStatusView: View {
     var body: some View {
         if let status = model.portStatus[port] {
             if status.lost > 0 {
-                Text("\(status.lost) lost")
+                Text(verbatim: Formatting.lostShort(status.lost))
                     .font(.caption)
                     .monospacedDigit()
                     .foregroundStyle(.orange)

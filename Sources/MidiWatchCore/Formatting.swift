@@ -122,6 +122,8 @@ public enum Formatting {
 
     public static func lost(_ count: Int) -> String { count == 1 ? "1 message lost" : "\(count) messages lost" }
 
+    public static func lostShort(_ count: Int) -> String { "\(count) lost" }
+
     // MARK: Channels and controls
 
     /// "2", or "G1 2" with the group.

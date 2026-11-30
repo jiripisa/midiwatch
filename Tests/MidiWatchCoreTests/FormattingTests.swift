@@ -134,6 +134,7 @@ struct FormattingTests {
     @Test("Lost messages are counted")
     func lost() {
         #expect(Formatting.lost(1) == "1 message lost" && Formatting.lost(12345) == "12345 messages lost")
+        #expect(Formatting.lostShort(12345) == "12345 lost")
     }
 
     @Test("The log names each message and gives its value as it was sent")
