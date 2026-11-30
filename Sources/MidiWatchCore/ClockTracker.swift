@@ -22,14 +22,26 @@ public struct ClockTracker: Sendable {
     static let heldDistance = 0.25
     /// What a window that began so needs for a tempo.
     static let resumedTicks = 10
+    /// The same in multiples of the jitter, for a clock with more of it.
+    static let heldNoise = 3.0
     /// In seconds: a line whose middle is farther than that off its ends is the bend of a changing tempo. A
-    /// steady clock's jitter of 1 ms, averaged over a third of the window, makes less.
+    /// steady clock's jitter of 1 ms, averaged over a third of the window, makes less; of one with more,
+    /// `bendNoise` times what it makes is no bend.
     static let maximumBend = 0.001
+    static let bendNoise = 3.5
+    /// Held ticks as far off the line as each other, to that part of the interval, and by less than
+    /// `stepDistance` of it, have the same tempo as before. Two such steps within a window are those of a
+    /// clock that is sent with the buffers of audio software.
+    static let stepTolerance = 0.1
+    static let stepDistance = 0.75
     /// A shorter interval is no tempo but ticks that came at once.
     static let minimumInterval = 0.0025
     /// The shown tempo stays until the measured one is farther from it. More than half of the 0.1 it is
     /// rounded to, or it would flicker at a tempo halfway between two such values.
     static let shownTolerance = 0.08
+    /// In multiples of the uncertainty that jitter makes, and at most.
+    static let shownNoise = 4.0
+    static let maximumShownTolerance = 0.18
     static let runningTimeout = 1.0
     static let flashDuration = 0.1
     /// Two hours at 300 BPM.
@@ -63,6 +75,9 @@ public struct ClockTracker: Sendable {
     /// Ticks off the line, until more of them show what they are.
     private var held: [Double] = []
     private var neededTicks = ClockTracker.bpmMinimumTicks
+    /// It comes with audio buffers: only four beats are exact enough, so there is no tempo of fewer.
+    private var isBuffered = false
+    private var ticksSinceStep = ClockTracker.bpmWindowTicks
     private var lastTick: Double?
     private var tempo: Double?
     private var shownTempo: Double?
@@ -199,21 +214,49 @@ public struct ClockTracker: Sendable {
         window.removeAll(keepingCapacity: true)
         held.removeAll(keepingCapacity: true)
         neededTicks = Self.bpmMinimumTicks
+        isBuffered = false
+        ticksSinceStep = Self.bpmWindowTicks
     }
 
     /// Four beats are for a steady clock. While its line does not fit, the window gets shorter, down to one
     /// beat, and then longer again.
     private mutating func measureTempo(_ time: Double) {
+        ticksSinceStep = min(ticksSinceStep + 1, Self.bpmWindowTicks + 1)
         guard takeIn(time) else { return }
         if window.count > Self.bpmWindowTicks { window.removeFirst(window.count - Self.bpmWindowTicks) }
-        while window.count > Self.bpmMinimumTicks, bend() > Self.maximumBend { window.removeFirst() }
+        while !isBuffered, window.count > Self.bpmMinimumTicks, bend() > Self.maximumBend { window.removeFirst() }
         guard window.count >= neededTicks else { return }
-        let interval = Self.line(window).slope
-        guard interval > Self.minimumInterval else { return }
-        let new = 60 / (Double(Self.ticksPerBeat) * interval)
+        let line = Self.line(window)
+        guard line.slope > Self.minimumInterval else { return }
+        if isBuffered, isEven(line) {
+            isBuffered = false
+            neededTicks = Self.bpmMinimumTicks
+        }
+        let new = 60 / (Double(Self.ticksPerBeat) * line.slope)
         tempo = new
-        if let shown = shownTempo, abs(new - shown) <= Self.shownTolerance { return }
-        shownTempo = (new * 10).rounded() / 10
+        show(new, interval: line.slope)
+    }
+
+    private mutating func show(_ new: Double, interval: Double) {
+        guard let shown = shownTempo else {
+            shownTempo = (new * 10).rounded() / 10
+            return
+        }
+        let count = Double(window.count)
+        let uncertainty = new * jitter() / interval / (count * count * count / 12).squareRoot()
+        let tolerance = max(Self.shownTolerance, min(Self.shownNoise * uncertainty, Self.maximumShownTolerance))
+        guard abs(new - shown) > tolerance else { return }
+        // Where there is more jitter, not all the way.
+        let rest = tolerance - Self.shownTolerance
+        shownTempo = ((new + (new > shown ? -rest : rest)) * 10).rounded() / 10
+    }
+
+    /// All ticks are near the line, so they do not come with buffers.
+    private func isEven(_ line: (slope: Double, start: Double)) -> Bool {
+        guard let first = window.first else { return false }
+        return window.enumerated().allSatisfy {
+            abs($0.element - first - line.start - line.slope * Double($0.offset)) < line.slope / 8
+        }
     }
 
     /// Puts a tick into the window; false while it is held back.
@@ -224,7 +267,8 @@ public struct ClockTracker: Sendable {
         }
         let line = Self.line(window)
         func expected(_ index: Int) -> Double { first + line.start + line.slope * Double(index) }
-        if abs(time - expected(window.count + held.count)) <= line.slope * Self.heldDistance {
+        let distance = line.slope * (isBuffered ? Self.stepDistance : Self.heldDistance)
+        if abs(time - expected(window.count + held.count)) <= max(distance, Self.heldNoise * jitter()) {
             // The held ones were late: they count where they belong.
             for _ in held { window.append(expected(window.count)) }
             held.removeAll(keepingCapacity: true)
@@ -233,6 +277,24 @@ public struct ClockTracker: Sendable {
         }
         held.append(time)
         guard held.count >= Self.maximumHeld else { return false }
+        let offsets = held.enumerated().map { $0.element - expected(window.count + $0.offset) }
+        if let least = offsets.min(), let most = offsets.max(), most - least < line.slope * Self.stepTolerance,
+           max(abs(least), abs(most)) < line.slope * Self.stepDistance {
+            if ticksSinceStep <= Self.bpmWindowTicks {
+                isBuffered = true
+                neededTicks = Self.bpmWindowTicks
+                tempo = nil
+                shownTempo = nil
+            }
+            ticksSinceStep = 0
+        } else {
+            isBuffered = false
+        }
+        guard !isBuffered else {
+            window.append(contentsOf: held)
+            held.removeAll(keepingCapacity: true)
+            return true
+        }
         swap(&window, &held)
         held.removeAll(keepingCapacity: true)
         neededTicks = Self.resumedTicks
@@ -246,7 +308,20 @@ public struct ClockTracker: Sendable {
         func mean(from start: Int) -> Double {
             window[start..<start + part].reduce(0) { $0 + ($1 - first) } / Double(part)
         }
-        return abs(mean(from: 0) - 2 * mean(from: middle) + mean(from: count - part))
+        let bend = abs(mean(from: 0) - 2 * mean(from: middle) + mean(from: count - part))
+        let noise = Self.bendNoise * jitter() * (6 / Double(part)).squareRoot()
+        return max(bend - max(noise - Self.maximumBend, 0), 0)
+    }
+
+    /// Of the ticks, as a standard deviation. By their second differences, so a changing tempo hardly matters.
+    private func jitter() -> Double {
+        guard window.count > 2 else { return 0 }
+        var sum = 0.0
+        for index in 2..<window.count {
+            let difference = window[index - 2] - 2 * window[index - 1] + window[index]
+            sum += difference * difference
+        }
+        return (sum / Double(window.count - 2) / 6).squareRoot()
     }
 
     /// By least squares: the interval of the ticks, and the time of the first one on the line, counted

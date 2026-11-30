@@ -392,7 +392,7 @@ struct ClockTrackerTests {
         var ideal = 0.0
         var result: [(Double, Double?)] = []
         while ideal < seconds {
-            let time = from + (ideal / grid).rounded(.down) * grid + (rng.next() * 2 - 1) * jitter
+            let time = from + (grid > 0 ? (ideal / grid).rounded(.down) * grid : ideal) + (rng.next() * 2 - 1) * jitter
             c.tick(at: time)
             result.append((ideal, c.shownBPM(now: time)))
             ideal += 60 / (tempo(ideal) * 24)
@@ -414,6 +414,29 @@ struct ClockTrackerTests {
         #expect(most <= 1, "\(changes.count) changes in all")
         let exact = filled.count { abs(($0.bpm ?? 0) - device.bpm) < 0.051 }
         #expect(Double(exact) > 0.95 * Double(filled.count), "the true value for \(exact) of \(filled.count) ticks")
+    }
+
+    /// Over a network, and from audio software, whose ticks come with its buffers. The last ones have a
+    /// pattern that repeats so slowly that the buffers look like jumps of the clock.
+    nonisolated static let noisy = [120, 128, 140].map { Hardware(bpm: $0, grid: 0, jitter: 0.003) }
+        + [(256, 44_100.0), (256, 48_000), (512, 44_100), (512, 48_000)].flatMap { size, rate in
+            [120, 128, 140, 174].map { Hardware(bpm: $0, grid: size / rate, jitter: 0.0001) }
+        }
+
+    @Test("a steady clock with a few ms of jitter, or of audio buffers, shows its tempo, and keeps to it", arguments: noisy)
+    func steadyWithNoise(_ device: Hardware) {
+        var c = ClockTracker()
+        let shown = shown(grid: device.grid, jitter: device.jitter, seconds: 60, into: &c) { _ in device.bpm }
+        // Buffers that look like jumps are known by the second one, and then need four beats: until then
+        // there may be a beat's worth, and then nothing.
+        let isBuffered = device.grid > 0
+        let filled = shown.dropFirst(isBuffered ? 3 * 97 : 97)
+        #expect(filled.allSatisfy { abs(($0.bpm ?? 0) - device.bpm) < (isBuffered ? 0.2001 : 0.1001) })
+        let exact = filled.count { abs(($0.bpm ?? 0) - device.bpm) < 0.1001 }
+        #expect(Double(exact) > 0.97 * Double(filled.count), "\(exact) of \(filled.count) ticks")
+        let changes = zip(filled, filled.dropFirst()).filter { $0.bpm != $1.bpm }.map(\.1.time)
+        let most = changes.map { start in changes.count { $0 >= start && $0 < start + 1 } }.max() ?? 0
+        #expect(most <= 1, "\(changes.count) changes in all")
     }
 
     @Test("a jump of the tempo is shown within two beats, without values in between", arguments: [(120.0, 140.0), (140, 120), (90, 174), (174, 90)])
