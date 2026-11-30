@@ -389,8 +389,8 @@ struct MonitorEngineTests {
             for n in 0..<10 { _ = ring.push(FakeSource.packet([cc(n)])) }
         })
         let engine = running(source)
-        #expect(await waitUntil { engine.summary(portA)?.lost == 6 })
-        #expect(engine.count(portA) == 5 && engine.lines(portA).last?.lost == 6)
+        #expect(await waitUntil { engine.summary(portA)?.lost == 6 && engine.count(portA) == 5 })
+        #expect(engine.lines(portA).last?.lost == 6)
         #expect(engine.read(portA) { $0.lost } == 6)
         let version = engine.summary(portA)?.version
         engine.stop()
@@ -690,6 +690,28 @@ struct MonitorEngineTests {
         try await whileBusy(engine) { for n in 0..<5 { source.push(portA, cc(n)) } }
         #expect(await waitUntil { engine.count(portA) == 6 })
         #expect(told(engine).last == "1 message lost" && engine.summary(portA)?.lost == 1)
+    }
+
+    @Test("A source that is back without a word is linked by itself, with one gap; while it is away nothing is said")
+    func unnoticedComeback() async throws {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, noteOn)
+        #expect(await waitUntil { engine.count(portA) == 1 })
+        source.setPresent(portA, false)
+        let version = engine.summary(portA)?.version
+        try await Task.sleep(for: .milliseconds(2200))
+        #expect(engine.count(portA) == 1 && engine.summary(portA)?.version == version)
+        source.comeBackUnnoticed(portA)
+        #expect(await waitUntil { source.linkStatus(portA) == .linked })
+        source.push(portA, cc(1))
+        #expect(await waitUntil { engine.count(portA) == 3 })
+        #expect(engine.lines(portA).map(\.isGap) == [false, true, false])
+        #expect(engine.summary(portA)?.isOnline == true)
+        // A good link is left alone.
+        let connects = source.connects.count
+        try await Task.sleep(for: .milliseconds(1200))
+        #expect(source.connects.count == connects && engine.count(portA) == 3)
     }
 
     @Test("A reader that stays too long delays only its own port, and nothing is lost")

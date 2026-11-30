@@ -78,6 +78,11 @@ final class FakeSource: CaptureSource {
         }
     }
 
+    /// The source is there, and nobody is told; the next `connect` sees it.
+    func comeBackUnnoticed(_ port: PortID) {
+        state.withLock { _ = $0.absent.remove(port) }
+    }
+
     /// A refusing source loses its link. One that no longer refuses is linked by the next `connect`.
     func setRefusing(_ port: PortID, _ refuses: Bool) {
         state.withLock { state in

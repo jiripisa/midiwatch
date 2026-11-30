@@ -478,13 +478,13 @@ private final class EngineThread {
         port.status.linkFailed = link == .failed
     }
 
-    /// Tries again what could not be connected. Links fail and come back inside the capture
-    /// source, without anyone telling the engine.
+    /// Tries again what is not linked, also what only waits, in case a notification was missed. Links
+    /// fail and come back inside the capture source, without anyone telling the engine.
     private func checkLinks() {
         for port in ports.values {
             let before = port.link
-            if port.isConnected, let link = capture.linkStatus(port.id), link != .failed {
-                setLink(port, link)
+            if port.isConnected, capture.linkStatus(port.id) == .linked {
+                setLink(port, .linked)
             } else {
                 connect(port)
             }
