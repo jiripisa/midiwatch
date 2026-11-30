@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>MidiWatch</title>
+    <link>https://jiripisa.github.io/midiwatch/</link>
+    <description>MidiWatch updates</description>
+    <item>
+      <title>MidiWatch 0.1.0</title>
+      <sparkle:version>0.1.0</sparkle:version>
+      <sparkle:shortVersionString>0.1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+      <pubDate>Mon, 30 Nov 2026 09:03:19 +0000</pubDate>
+      <description><![CDATA[<ul><li>Monitor any number of MIDI ports at once, real and virtual, MIDI 1.0 and 2.0. Nothing is sent.</li><li>Panels appear with a port&#x27;s first message and can be muted, hidden and filtered by message type.</li><li>Sections for each channel and for all channels together, with lit keys in the proportions of a real piano.</li><li>Piano rolls with sharp-edged trails, upwards or left to right, over 2 to 32 s, with a beat grid from the main clock. Left to right, the roll fills from the keys and scrolls once it is full.</li><li>Knobs for controllers, NRPN and RPN, which you can name; indicators for pitch bend, aftertouch and program change.</li><li>A steady tempo, measured over four beats, beat lamp and transport of each clock.</li><li>A log of each port with the raw messages behind composed lines, SysEx content, and the names of system messages.</li><li>The log says what is missing: &quot;Interruption&quot; where a device was away or monitoring was stopped, how many messages were lost where they came faster than they could be taken in, and SysEx that did not complete.</li><li>A device that was unplugged goes on by itself when it is back.</li><li>While monitoring, the Mac does not go to sleep by itself; the display can be kept awake, too.</li><li>Follow activity scrolls to what happens, and a list of the ports lets you select, name and filter them.</li><li>If saved settings cannot be used, the app says so and where they are kept.</li></ul>]]></description>
+      <enclosure url="https://github.com/jiripisa/midiwatch/releases/download/v0.1.0/MidiWatch-0.1.0.dmg" type="application/octet-stream" sparkle:edSignature="SyLMDSYo45DWn8UJCYFSvGKqckqoxwQcLDvUOABTvyddhzFbH4hknD5OqT6xLA7PhK6ZPtFBq0X3b2a6x+9wDA==" length="3082872"/>
+    </item>
+  </channel>
+</rss>
