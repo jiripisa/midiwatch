@@ -527,7 +527,7 @@ struct PortStateTests {
         #expect(top[0].message == .parameter(key(0), .nrpn(130), ControlValue(raw: 3 << 7, bits: 14)))
     }
 
-    @Test("breakContinuity ends notes, clears pressure and drops an unfinished SysEx")
+    @Test("breakContinuity ends notes, clears pressure and ends an unfinished SysEx, which the log keeps")
     func breakContinuitySysEx() throws {
         var s = PortState()
         s.apply(noteOn(60), seconds: 1)
@@ -538,13 +538,57 @@ struct PortStateTests {
         #expect(s.notes.sounding().isEmpty)
         #expect(s.notes.spans(in: 0...10).first?.end == 3)
         #expect(polyPressure(s, 60) == nil)
+        #expect(s.seenKinds[.sysEx] == 3)
+        let unfinished = try #require(entries(s).first)
+        #expect(unfinished.message == .sysEx([1, 2]) && unfinished.time == 3)
+        #expect(unfinished.sysEx == SysExExtent(length: 2, hasStart: true, hasEnd: false))
+        // Its end comes too late.
         s.apply(packet(0x3031_0000 | 3 << 8, 0), seconds: 4)
-        #expect(s.seenKinds[.sysEx] == nil)
-        #expect(!entries(s).contains { if case .sysEx = $0.message { true } else { false } })
+        let end = try #require(entries(s).first)
+        #expect(end.message == .sysEx([3]) && end.sysEx == SysExExtent(length: 1, hasStart: false, hasEnd: true))
+        s.breakContinuity(at: 5)
         // knobs, history and seenKinds stay
         #expect(try #require(s.channels[key(0)]).knobs.map(\.key.control) == [.cc(74)])
         #expect(s.seenKinds[.notes] == 1)
-        #expect(s.history.count == 3)
+        #expect(s.history.count == 5)
+    }
+
+    @Test("A SysEx that does not complete leaves one line, whatever it ends with")
+    func incompleteSysEx() {
+        func start(_ byte: UInt32) -> RawPacket { packet(0x3011_0000 | byte << 8, 0, count: 2) }
+        func more(_ byte: UInt32) -> RawPacket { packet(0x3021_0000 | byte << 8, 0, count: 2) }
+        func end(_ byte: UInt32) -> RawPacket { packet(0x3031_0000 | byte << 8, 0, count: 2) }
+        var s = PortState()
+        // Monitoring began in the middle of a dump.
+        for byte in 1...50 { s.apply(more(UInt32(byte)), seconds: 1) }
+        #expect(s.history.count == 0)
+        s.apply(end(51), seconds: 2)
+        // A start without an end.
+        s.apply(start(1), seconds: 3)
+        s.apply(more(2), seconds: 3)
+        s.apply(start(3), seconds: 4)
+        s.apply(end(4), seconds: 5)
+        #expect(entries(s).map(\.message) == [.sysEx([3, 4]), .sysEx([1, 2]), .sysEx(Array(1...51))])
+        #expect(entries(s).map(\.time) == [5, 4, 2])
+        #expect(entries(s).map { Formatting.log($0) } == [
+            LogText(message: "SysEx", value: "4 bytes"),
+            LogText(message: "SysEx, unfinished", value: "3 bytes"),
+            LogText(message: "SysEx fragment", value: "52 bytes, without its start"),
+        ])
+    }
+
+    @Test("A SysEx over 16 MB leaves a line with its length")
+    func oversizeSysEx() {
+        var s = PortState()
+        var count = 6
+        s.apply(packet(0x3016_0101, 0x0101_0101, count: 2), seconds: 1)
+        while count <= 16 << 20 {
+            s.apply(packet(0x3026_0101, 0x0101_0101, count: 2), seconds: 1)
+            count += 6
+        }
+        s.apply(packet(0x3031_0100, 0, count: 2), seconds: 2)
+        #expect(entries(s).map { Formatting.log($0) } == [LogText(message: "SysEx", value: "\(count + 3) bytes, content not kept")])
+        #expect(s.history.sysExContentBytes == 0)
     }
 
     @Test("breakContinuity drops the parameter selection and the claims")

@@ -176,8 +176,27 @@ struct MonitorEngineTests {
         engine.start()
         source.push(portA, 0x3032_0708, 0)
         source.push(portA, cc(1))
-        #expect(await waitUntil { engine.count(portA) == 1 })
-        #expect(engine.read(portA) { $0.seenKinds[.sysEx] } == .some(nil))
+        #expect(await waitUntil { engine.count(portA) == 4 })
+        #expect(engine.lines(portA).map { $0.isGap ? "GAP" : "\(Formatting.log($0).message) \(Formatting.log($0).value)" }
+            == ["SysEx, unfinished 7 bytes", "GAP", "SysEx fragment 3 bytes, without its start", "CC 74 1"])
+    }
+
+    @Test("A SysEx interrupted by unplugging or by a new link leaves a line before the interruption")
+    func interruptedSysExLines() async {
+        let source = FakeSource()
+        let engine = running(source)
+        source.push(portA, 0x3016_0102, 0x0304_0506)
+        #expect(await waitUntil { engine.summary(portA)?.firstSeen != nil })
+        engine.portDisappeared(portA)
+        #expect(engine.lines(portA).map { Formatting.log($0).message } == ["SysEx, unfinished"])
+        source.setPresent(portA, false)
+        source.setPresent(portA, true)
+        engine.portReappeared(portA)
+        source.push(portA, 0x3016_0102, 0x0304_0506)
+        source.ring(portA)?.markBoundary(at: mach_absolute_time())
+        #expect(await waitUntil { engine.count(portA) == 4 })
+        #expect(engine.lines(portA).map { $0.isGap ? "GAP" : Formatting.log($0).message }
+            == ["SysEx, unfinished", "GAP", "SysEx, unfinished", "GAP"])
     }
 
     @Test("Reset empties every state and goes on running")

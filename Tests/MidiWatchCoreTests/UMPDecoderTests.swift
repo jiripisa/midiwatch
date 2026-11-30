@@ -145,6 +145,11 @@ struct UMPDecoderTests {
             == .sysExFragment(group: 0, status: 3, bytes: []))
     }
 
+    @Test("Type 3 with a reserved status decodes as other, so that it is not lost")
+    func sysExReserved() {
+        #expect(UMPDecoder.decode(packet(0x3042_0102, 0, count: 2)) == .other([0x3042_0102, 0]))
+    }
+
     @Test("Utility and NOOP decode to nil")
     func utility() {
         #expect(UMPDecoder.decode(packet(0x0000_0000)) == nil)

@@ -162,7 +162,7 @@ final class LogDocument: NSView {
             button.title = "Copy"
             button.controlSize = .mini
             button.font = .systemFont(ofSize: NSFont.systemFontSize(for: .mini))
-            button.toolTip = "Copy all \(Formatting.sysExSize(sysEx.length)) bytes as hexadecimal numbers"
+            button.toolTip = "Copy all \(sysEx.extent.size) bytes as hexadecimal numbers"
             button.setAccessibilityLabel("Copy the SysEx message")
             button.sizeToFit()
         }

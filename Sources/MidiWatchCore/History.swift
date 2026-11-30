@@ -4,21 +4,45 @@ public struct LogEntry: Identifiable, Sendable {
     public let id: Int
     public let time: Double
     /// The message as it arrived.
-    public let raw: MIDIMessage
+    public internal(set) var raw: MIDIMessage
     /// What the log shows: the composed `.parameter` for a composed line, otherwise `raw`.
-    public let message: MIDIMessage
+    public internal(set) var message: MIDIMessage
     /// The raw entries of a composed line in order, including its own id; empty otherwise.
-    public let rawIDs: [Int]
+    public internal(set) var rawIDs: [Int]
     /// A marker for an interruption; `raw` and `message` are `.other([])`.
     public let isGap: Bool
+    /// What arrived of a SysEx message, also when its content was dropped; nil for other messages.
+    public let sysEx: SysExExtent?
+
+    /// `message` is `raw` unless it is given.
+    init(
+        id: Int, time: Double, raw: MIDIMessage, message: MIDIMessage? = nil, rawIDs: [Int] = [], isGap: Bool = false,
+        sysEx: SysExExtent? = nil
+    ) {
+        self.id = id
+        self.time = time
+        self.raw = raw
+        self.message = message ?? raw
+        self.rawIDs = rawIDs
+        self.isGap = isGap
+        self.sysEx = sysEx
+    }
+
     /// The original byte count of a SysEx message, without F0 and F7, also when its content was dropped.
-    public let sysExLength: Int?
+    public var sysExLength: Int? { sysEx?.length }
 
     /// With at most so many bytes of a SysEx message's content.
     func withContent(atMost limit: Int) -> LogEntry {
         guard case .sysEx(let bytes) = message, bytes.count > limit else { return self }
-        let short = MIDIMessage.sysEx(Array(bytes.prefix(limit)))
-        return LogEntry(id: id, time: time, raw: short, message: short, rawIDs: rawIDs, isGap: isGap, sysExLength: sysExLength)
+        return withContent(Array(bytes.prefix(limit)))
+    }
+
+    /// Of a SysEx message.
+    func withContent(_ bytes: [UInt8]) -> LogEntry {
+        var entry = self
+        entry.raw = .sysEx(bytes)
+        entry.message = entry.raw
+        return entry
     }
 }
 
@@ -60,26 +84,27 @@ public struct History: Sendable {
     }
 
     /// Stores a message; nil for clock, active sensing and SysEx fragments, which are never stored.
+    /// `sysEx` says what arrived of a SysEx message that is not whole, or whose content was not kept.
     @discardableResult
-    public mutating func append(_ m: MIDIMessage, at time: Double) -> Int? {
+    public mutating func append(_ m: MIDIMessage, _ sysEx: SysExExtent? = nil, at time: Double) -> Int? {
         switch m {
         case .clock, .activeSensing, .sysExFragment:
             return nil
         default:
             break
         }
-        var length: Int?
+        var extent: SysExExtent?
         var raw = m
         var content = 0
         if case .sysEx(let bytes) = m {
-            length = bytes.count
+            extent = sysEx ?? SysExExtent(length: bytes.count)
             if bytes.count > maxSysExBytes {
                 raw = .sysEx([])
             } else {
                 content = bytes.count
             }
         }
-        let id = store(time: time, raw: raw, isGap: false, sysExLength: length, contentBytes: content)
+        let id = store(contentBytes: content) { LogEntry(id: $0, time: time, raw: raw, sysEx: extent) }
         if content > 0 {
             contentIDs.append(id)
             sysExBytes += content
@@ -94,7 +119,7 @@ public struct History: Sendable {
     public mutating func appendGap(at time: Double) -> Int {
         let newest = nextID - 1
         if entry(id: newest)?.isGap == true { return newest }
-        return store(time: time, raw: .other([]), isGap: true, sysExLength: nil, contentBytes: 0)
+        return store { LogEntry(id: $0, time: time, raw: .other([]), isGap: true) }
     }
 
     /// Turns entry `id` into the composed line `parameter` and marks the claimed entries as its parts.
@@ -115,11 +140,8 @@ public struct History: Sendable {
             }
         }
         parts.insert(id)
-        let old = slots[target].entry
-        slots[target].entry = LogEntry(
-            id: old.id, time: old.time, raw: old.raw, message: parameter,
-            rawIDs: parts.sorted(), isGap: false, sysExLength: old.sysExLength
-        )
+        slots[target].entry.message = parameter
+        slots[target].entry.rawIDs = parts.sorted()
     }
 
     public func entry(id: Int) -> LogEntry? {
@@ -156,19 +178,10 @@ public struct History: Sendable {
         return (head + (id - firstID)) % slots.count
     }
 
-    private mutating func store(
-        time: Double, raw: MIDIMessage, isGap: Bool, sysExLength: Int?, contentBytes: Int
-    ) -> Int {
+    private mutating func store(contentBytes: Int = 0, _ entry: (_ id: Int) -> LogEntry) -> Int {
         let id = nextID
         nextID += 1
-        let slot = Slot(
-            entry: LogEntry(
-                id: id, time: time, raw: raw, message: raw, rawIDs: [],
-                isGap: isGap, sysExLength: sysExLength
-            ),
-            claimedBy: nil,
-            contentBytes: contentBytes
-        )
+        let slot = Slot(entry: entry(id), claimedBy: nil, contentBytes: contentBytes)
         if slots.count < capacity {
             slots.append(slot)
         } else {
@@ -189,11 +202,7 @@ public struct History: Sendable {
             guard let i = index(of: id), slots[i].contentBytes > 0 else { continue }
             sysExBytes -= slots[i].contentBytes
             slots[i].contentBytes = 0
-            let old = slots[i].entry
-            slots[i].entry = LogEntry(
-                id: old.id, time: old.time, raw: .sysEx([]), message: .sysEx([]),
-                rawIDs: old.rawIDs, isGap: false, sysExLength: old.sysExLength
-            )
+            slots[i].entry = slots[i].entry.withContent([])
         }
         trimContentQueue()
     }

@@ -76,7 +76,7 @@ Anti-goals [C]: losing messages silently; slow drawing affecting capture; conver
 - [U] Play, stop and similar messages appear as icons or lit symbols. [A] Play or Stop stays lit, Continue flashes as Play, Song Position shows as bar/beat ([C] 4/4 assumed).
 
 **Log**
-- [A] Expandable per-panel list: time, channel, number, value. SysEx is listed with its length and content.
+- [A] Expandable per-panel list: time, channel, number, value. SysEx is listed with its length and content. [C] One that did not complete (its start or end did not come) is listed too, as far as it arrived.
 - [A] It keeps the last 100,000 messages per port. Clock is not stored. [C] Neither is Active Sensing. SysEx content is capped at 16 MB per port, oldest dropped first.
 
 **Filter types** [A]: notes, CC/NRPN, pitch bend, aftertouch, program change, clock, transport, SysEx.

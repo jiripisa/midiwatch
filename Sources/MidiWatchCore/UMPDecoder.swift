@@ -9,7 +9,7 @@ public enum UMPDecoder {
         case 0x0: return nil
         case 0x1: return decodeSystem(w0)
         case 0x2: return decodeMIDI1(w0, group: group)
-        case 0x3: return decodeSysEx7(w0, p.words.1, group: group)
+        case 0x3: return decodeSysEx7(w0, p.words.1, group: group) ?? other(p)
         case 0x4: return decodeMIDI2(w0, p.words.1, group: group) ?? other(p)
         default: return other(p)
         }
@@ -61,8 +61,10 @@ public enum UMPDecoder {
 
     // MARK: Type 3, 7-bit SysEx
 
-    private static func decodeSysEx7(_ w0: UInt32, _ w1: UInt32, group: UInt8) -> MIDIMessage {
+    /// Returns nil for a reserved status.
+    private static func decodeSysEx7(_ w0: UInt32, _ w1: UInt32, group: UInt8) -> MIDIMessage? {
         let status = UInt8((w0 >> 20) & 0xF)
+        guard status < 4 else { return nil }
         let count = min(Int((w0 >> 16) & 0xF), 6)
         let all: [UInt8] = [
             UInt8((w0 >> 8) & 0xFF), UInt8(w0 & 0xFF),

@@ -94,15 +94,12 @@ public struct PortState: Sendable {
     }
 
     /// False for what is no activity and changes nothing: Active Sensing, and utility messages and
-    /// NOOP. A fragment of a SysEx is activity, although the state shows it only when it is whole.
+    /// NOOP. A fragment of a SysEx is activity, although the state shows it only when it ends.
     @discardableResult
     public mutating func apply(_ p: RawPacket, seconds: Double) -> Bool {
         guard let message = UMPDecoder.decode(p), message != .activeSensing else { return false }
         if case .sysExFragment = message {
-            if let bytes = sysEx.feed(message) {
-                store(.sysEx(bytes), at: seconds)
-                seenKinds[.sysEx] = seconds
-            }
+            for message in sysEx.feed(message) { store(message, at: seconds) }
             return true
         }
         if let kind = message.kind { seenKinds[kind] = seconds }
@@ -129,12 +126,12 @@ public struct PortState: Sendable {
     }
 
     /// Call when the stream is no longer continuous (monitoring stopped and restarted): ends the
-    /// sounding notes, clears all poly pressure and drops what is under assembly (an unfinished
-    /// SysEx, the parameter selections and the claims of raw CCs). Knobs, history, clock and
-    /// seenKinds stay.
+    /// sounding notes, clears all poly pressure, stores an unfinished SysEx as far as it came, and
+    /// drops the parameter selections and the claims of raw CCs. Knobs, history, clock and seenKinds
+    /// stay.
     public mutating func breakContinuity(at: Double) {
         endAllNotes(at: at)
-        sysEx = SysExAssembler()
+        for message in sysEx.finish() { store(message, at: at) }
         parameters = ParameterAssembler()
         links.removeAll()
     }
@@ -225,9 +222,14 @@ public struct PortState: Sendable {
 
     // MARK: History
 
+    private mutating func store(_ message: SysExAssembler.Message, at time: Double) {
+        store(.sysEx(message.content), message.extent, at: time)
+        seenKinds[.sysEx] = time
+    }
+
     @discardableResult
-    private mutating func store(_ m: MIDIMessage, at time: Double) -> Int? {
-        guard let id = history.append(m, at: time) else { return nil }
+    private mutating func store(_ m: MIDIMessage, _ sysEx: SysExExtent? = nil, at time: Double) -> Int? {
+        guard let id = history.append(m, sysEx, at: time) else { return nil }
         storedSincePrune += 1
         if storedSincePrune >= Self.pruneInterval {
             storedSincePrune = 0

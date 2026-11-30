@@ -19,9 +19,9 @@ enum LogColumns {
 extension LogEntry {
 
     /// Of a SysEx message, nil for another one and when it is no longer kept.
-    var keptSysEx: (content: [UInt8], length: Int)? {
-        guard case .sysEx(let content) = message, let length = sysExLength, length == 0 || !content.isEmpty else { return nil }
-        return (content, length)
+    var keptSysEx: (content: [UInt8], extent: SysExExtent)? {
+        guard case .sysEx(let content) = message, let sysEx, sysEx.length == 0 || !content.isEmpty else { return nil }
+        return (content, sysEx)
     }
 }
 
@@ -56,14 +56,14 @@ struct LogRowText: Equatable {
         isGap = entry.isGap
         lines = entry.isGap ? [] : [Line(entry, raw: false, showsGroup: showsGroup, date: date)]
             + (raw ?? []).map { Line($0, raw: true, showsGroup: showsGroup, date: date) }
-        hex = entry.keptSysEx.map { Formatting.sysExLines($0.content, length: $0.length) } ?? []
+        hex = entry.keptSysEx.map { Formatting.sysExLines($0.content, $0.extent) } ?? []
     }
 
     var spoken: String { isGap ? Self.gap : (lines.map(\.spoken) + hex).joined(separator: "; ") }
 
     /// What the row takes, without its text.
     static func height(_ entry: LogEntry, rawCount: Int) -> Double {
-        let hexLines = entry.keptSysEx.map { Formatting.sysExLineCount(length: $0.length) } ?? 0
+        let hexLines = entry.keptSysEx.map { Formatting.sysExLineCount($0.extent) } ?? 0
         return Double(1 + rawCount) * LogColumns.rowHeight
             + (hexLines > 0 ? Double(hexLines) * LogColumns.hexLineHeight + LogColumns.hexMargin : 0)
     }

@@ -125,13 +125,13 @@ final class LogModel {
         onRowChange(id)
     }
 
-    /// Copies a whole SysEx message. If the history has dropped its content meanwhile, the row says so.
+    /// Copies all of a SysEx message. If the history has dropped its content meanwhile, the row says so.
     func copySysEx(_ id: Int) {
-        guard let row = row(id), let length = row.sysExLength else { return }
+        guard let row = row(id), let extent = row.sysEx else { return }
         // The row has the content of a short message itself.
         for entry in [row, model?.logEntries(panel.id, ids: [id]).first].compactMap(\.self) {
-            if case .sysEx(let content) = entry.message, content.count == length {
-                return copyText(Formatting.sysEx(content))
+            if case .sysEx(let content) = entry.message, content.count == extent.length {
+                return copyText(Formatting.sysEx(content, extent))
             }
         }
         if let entry = model?.logEntries(panel.id, ids: [id]).first {
