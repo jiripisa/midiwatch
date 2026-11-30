@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-11-30
 
 - Monitor any number of MIDI ports at once, real and virtual, MIDI 1.0 and 2.0. Nothing is sent.
 - Panels appear with a port's first message and can be muted, hidden and filtered by message type.
