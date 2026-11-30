@@ -6,9 +6,11 @@ See every MIDI message your devices send.
 
 - Native macOS app, SwiftUI, macOS 27+. Swift Package Manager plus shell
   scripts; there is no Xcode project, so never add one.
-- `Sources/MidiWatchCore` holds logic without UI (no SwiftUI/AppKit) and is
-  covered by `swift test` (Swift Testing). `Sources/MidiWatch` is the SwiftUI
-  app and stays a thin layer over the core. New logic goes into the core,
+- Four modules under `Sources/`, each with tests (`swift test`, Swift Testing):
+  `MidiWatchCore` holds the logic without UI (no SwiftUI, AppKit or CoreMIDI),
+  `MidiWatchCapture` receives from CoreMIDI, `MidiWatchLayout` computes where
+  things are drawn (pure), and `MidiWatch` is the app (SwiftUI, AppKit, Metal),
+  a thin layer over the others. New logic goes into the core or the layout,
   test first.
 - Build and run: `./run.sh` (debug, logs in the terminal), `./run.sh release`,
   `./build.sh [debug|release|dist|clean]`. Details in `development_workflow.md`.

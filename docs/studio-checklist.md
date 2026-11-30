@@ -41,7 +41,9 @@ a finding. Start monitoring with the Start button; it never starts by itself.
 
 14. Unplug the USB cable of the mioXL or a controller, wait 5 s, plug it in again. *See:* its panel
     dims, the held note ends, the panel goes on by itself with the same name and settings, and the
-    log shows an "Interruption" line. [ ]
+    log shows an "Interruption" line. A device whose ports stay in the Ports list while it is
+    unplugged (dimmed there) does the same. If you unplug it in the middle of a SysEx dump, the log
+    has a line "SysEx, unfinished". [ ]
 15. Quit the mioXL's editor and open it again. *See:* nothing changes, or a short "Interruption" and
     then messages again. [ ]
 16. Quit other MIDI applications, then run `killall MIDIServer` in Terminal (the system starts it
@@ -61,11 +63,12 @@ a finding. Start monitoring with the Start button; it never starts by itself.
     after each; after the Mac's sleep the devices' ports come back by themselves, perhaps with an
     "Interruption". (By itself the Mac does not go to sleep while MidiWatch monitors.) [ ]
 20. App Nap. The counters are compared with the virtual sources, so this needs the Xcode command
-    line tools and `scripts/virtual-sources.swift` of the repository. Quit MidiWatch, then in Terminal:
+    line tools (`xcode-select --install`) and a clone of MidiWatch's repository; go into its folder in
+    Terminal (`cd`). Quit MidiWatch, then:
     `open --env MIDIWATCH_FRAME_LOG="$HOME/midiwatch-log" /Applications/MidiWatch.app`
-    Run `swift virtual-sources.swift scenario 20` once, select the four "Virtual" ports while it runs,
-    and let it end; they stay selected. Now press Start, and run
-    `swift virtual-sources.swift scenario 3600`. Hide MidiWatch (Cmd-H) until the script has printed
+    Run `swift scripts/virtual-sources.swift scenario 20` once, select the four "Virtual" ports while
+    it runs, and let it end; they stay selected. Now press Start, and run
+    `swift scripts/virtual-sources.swift scenario 3600`. Hide MidiWatch (Cmd-H) until the script has printed
     its numbers (an hour). Show MidiWatch again and quit it. *See:* for each of the four ports,
     `midiwatch-log/summary.txt` in your home folder has, "in the log" plus "left it", as many messages
     as the script printed without its clock, and "0 lost". [ ]

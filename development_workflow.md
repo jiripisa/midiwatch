@@ -8,9 +8,11 @@
 ```
 midiwatch/
 ├── Package.swift
-├── Sources/MidiWatch/          # SwiftUI app (thin layer)
-├── Sources/MidiWatchCore/      # logic without UI, tested
-├── Tests/MidiWatchCoreTests/   # Swift Testing
+├── Sources/MidiWatchCore/      # logic without UI or CoreMIDI
+├── Sources/MidiWatchCapture/   # receives from CoreMIDI
+├── Sources/MidiWatchLayout/    # where things are drawn (pure)
+├── Sources/MidiWatch/          # the app: SwiftUI, AppKit, Metal (thin layer)
+├── Tests/                      # Swift Testing, a target for each module
 ├── Resources/               # Info.plist, entitlements, AppIcon.png (1024 px)
 ├── scripts/make_appcast.py  # Sparkle feed, called by build.sh dist
 ├── scripts/virtual-sources.swift  # virtual MIDI sources to try the app with
@@ -84,10 +86,10 @@ hardened runtime and notarization. Add entitlements to
 
 ## 4. Development Methodology
 
-- Logic goes into `MidiWatchCore`, test first (`swift test`); the UI is checked
-  by running the app.
-- Conventional Commits with a scope: `feat(core): …`, `fix(ui): …`,
-  `docs(manual): …`, `chore(release): v1.2.0 — …`.
+- Logic goes into `MidiWatchCore` or `MidiWatchLayout`, test first (`swift test`);
+  the UI has tests without a screen, and is looked at in pictures and in the app.
+- Conventional Commits without a scope: `feat: …`, `fix: …`, `test: …`,
+  `docs: …`; a release is `chore(release): v1.2.0 — …`.
 - `main` is always green: builds, tests pass, the app launches.
 
 ### Versioning & releases
@@ -102,6 +104,7 @@ hardened runtime and notarization. Add entitlements to
 | What | How |
 |---|---|
 | Four virtual devices, dense notes, or the load of the load test | `swift scripts/virtual-sources.swift [scenario \| dense \| load] [seconds]` |
+| Pictures of the window, the panels and the rolls | `MIDIWATCH_PICTURES=<directory> swift test --filter Pictures` |
 | The scenario's clock and messages, with the app's engine | `MIDIWATCH_SOURCES=1 swift test --filter VirtualSourcesTests` |
 | Frame times, main thread, received and lost messages | `MIDIWATCH_FRAME_LOG=<directory>`, written when the app quits (`FrameLog.swift`) |
 | Another settings directory, so that the user's settings stay untouched | `MIDIWATCH_SETTINGS_DIR=<directory>` |
