@@ -70,6 +70,15 @@ final class TestSource: @unchecked Sendable {
         precondition(status == noErr, "event list not sent: \(status)")
     }
 
+    /// Sends MIDI 1.0 bytes as one packet, as a driver of an older kind does it; CoreMIDI converts them.
+    func send(bytes: [UInt8]) {
+        var list = MIDIPacketList()
+        let packet = MIDIPacketListInit(&list)
+        _ = MIDIPacketListAdd(&list, MemoryLayout<MIDIPacketList>.size, packet, mach_absolute_time(), bytes.count, bytes)
+        let status = MIDIReceived(endpoint, &list)
+        precondition(status == noErr, "bytes not sent: \(status)")
+    }
+
     /// Sends one message as an event list of its own, as cheaply as a driver does it.
     func send(message words: (UInt32, UInt32), count: Int) {
         var list = MIDIEventList()

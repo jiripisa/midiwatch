@@ -72,6 +72,12 @@ public struct SysExAssembler: Sendable {
         return result
     }
 
+    /// To be called when the rest cannot come any more in a group. Returns what is unfinished there.
+    public mutating func finish(group: UInt8) -> Message? {
+        guard !pending.isEmpty else { return nil }
+        return pending.removeValue(forKey: group)?.message(hasEnd: false)
+    }
+
     /// To be called when the rest cannot come any more. Returns what is unfinished.
     public mutating func finish() -> [Message] {
         let rest = pending.sorted { $0.key < $1.key }.map { $0.value.message(hasEnd: false) }

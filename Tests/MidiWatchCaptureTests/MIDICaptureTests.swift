@@ -413,6 +413,24 @@ struct MIDICaptureTests {
         #expect(lines == ["Note on 60 (C4)", "GAP", "CC 74"])
     }
 
+    @Test("A SysEx that a status byte aborts is in the log before that message; real-time bytes do not end it")
+    func abortedSysEx() async throws {
+        let source = TestSource(._1_0)
+        defer { source.dispose() }
+        let engine = MonitorEngine(capture: MIDICapture {})
+        engine.setSelection([source.id])
+        engine.start()
+        source.send(bytes: [0xF0, 0x7E, 0x01, 0x02])
+        source.send(bytes: [0xF8])
+        source.send(bytes: [0x90, 0x3C, 0x64])
+        source.send(bytes: [0xF0, 0x7E, 0x03])
+        source.send(bytes: [0xFE])
+        source.send(bytes: [0x04, 0xF7])
+        #expect(await waitUntil { engine.count(source.id) == 3 })
+        #expect(engine.lines(source.id).map { Formatting.log($0).message + " " + Formatting.log($0).value }
+            == ["SysEx, unfinished 4 bytes", "Note on 60 (C4) 100", "SysEx 5 bytes"])
+    }
+
     @Test("The engine shows a port offline that was selected while it was, until it is there")
     func selectedWhileOffline() async throws {
         let source = TestSource(._1_0)

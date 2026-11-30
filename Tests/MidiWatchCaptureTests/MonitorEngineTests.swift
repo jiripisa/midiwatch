@@ -638,8 +638,9 @@ struct MonitorEngineTests {
             source.push(portA, noteOn)
             source.push(portA, 0x20B0_6301)   // CC 99, 98: the selection of an NRPN
             source.push(portA, 0x20B0_6202)
+            for n in 0..<4 { source.push(portA, cc(n)) }
             source.push(portA, 0x3016_0102, 0x0304_0506)
-            for n in 0..<7 { source.push(portA, cc(n)) }
+            for n in 4..<7 { source.push(portA, cc(n)) }
         }
         #expect(await waitUntil { engine.summary(portA)?.lost == 3 })
         source.push(portA, 0x20B0_0603)

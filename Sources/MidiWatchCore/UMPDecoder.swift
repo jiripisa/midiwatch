@@ -15,6 +15,18 @@ public enum UMPDecoder {
         }
     }
 
+    /// The group in which the message cannot be in the middle of a SysEx: a channel voice or system common
+    /// message. A status byte that aborts a SysEx is converted to such a message alone, without an end.
+    static func groupWithoutSysEx(_ p: RawPacket) -> UInt8? {
+        let w0 = p.words.0
+        switch w0 >> 28 {
+        case 0x1: guard (w0 >> 16) & 0xFF < 0xF8 else { return nil }
+        case 0x2, 0x4: break
+        default: return nil
+        }
+        return UInt8((w0 >> 24) & 0xF)
+    }
+
     private static func other(_ p: RawPacket) -> MIDIMessage {
         let all = [p.words.0, p.words.1, p.words.2, p.words.3]
         return .other(Array(all.prefix(min(Int(p.wordCount), 4))))

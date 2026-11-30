@@ -577,6 +577,39 @@ struct PortStateTests {
         ])
     }
 
+    @Test("A message that a SysEx cannot go on after ends it, before its own line", arguments: [
+        [0x2090_3C64], [0x10F3_0500], [0x10F2_0000], [0x10F4_0000], [0x40B0_4A00, 5], [0x4001_3C01, 5],
+    ] as [[UInt32]])
+    func abortedSysEx(words: [UInt32]) throws {
+        var s = PortState()
+        s.apply(packet(0x3012_0102, 0, count: 2), seconds: 1)
+        s.apply(packet(0x3112_0506, 0, count: 2), seconds: 1)
+        s.apply(packet(words[0], words.count > 1 ? words[1] : 0, count: UInt8(words.count)), seconds: 2)
+        let lines = entries(s)
+        try #require(lines.count == 2)
+        #expect(lines[1].message == .sysEx([1, 2]) && lines[1].time == 2)
+        #expect(lines[1].sysEx == SysExExtent(length: 2, hasStart: true, hasEnd: false))
+        #expect(lines[0].message.kind != .sysEx && s.seenKinds[.sysEx] == 2)
+        // That of the other group goes on, and its end comes.
+        s.apply(packet(0x3131_0700, 0, count: 2), seconds: 3)
+        #expect(entries(s)[0].message == .sysEx([5, 6, 7]) && entries(s)[0].sysEx?.isWhole == true)
+        // The rest of the first is a fragment.
+        s.apply(packet(0x3031_0300, 0, count: 2), seconds: 4)
+        #expect(Formatting.log(entries(s)[0]).message == "SysEx fragment")
+    }
+
+    @Test("Real-time and utility messages, and another group's, do not end a SysEx", arguments: [
+        0x10F8_0000, 0x10FA_0000, 0x10FB_0000, 0x10FC_0000, 0x10FE_0000, 0x10FF_0000, 0x10F9_0000, 0, 0x0020_0000,
+        0x2190_3C64, 0x11F6_0000,
+    ] as [UInt32])
+    func notAborted(word: UInt32) {
+        var s = PortState()
+        s.apply(packet(0x3012_0102, 0, count: 2), seconds: 1)
+        s.apply(packet(word), seconds: 2)
+        s.apply(packet(0x3031_0300, 0, count: 2), seconds: 3)
+        #expect(entries(s).first?.message == .sysEx([1, 2, 3]) && entries(s).first?.sysEx?.isWhole == true)
+    }
+
     @Test("A SysEx over 16 MB leaves a line with its length")
     func oversizeSysEx() {
         var s = PortState()

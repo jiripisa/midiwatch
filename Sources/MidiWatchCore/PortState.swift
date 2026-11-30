@@ -102,6 +102,10 @@ public struct PortState: Sendable {
             for message in sysEx.feed(message) { store(message, at: seconds) }
             return true
         }
+        // (What comes of an 8-bit SysEx is stored packet by packet, so none of it can be missing.)
+        if let group = UMPDecoder.groupWithoutSysEx(p), let unfinished = sysEx.finish(group: group) {
+            store(unfinished, at: seconds)
+        }
         if let kind = message.kind { seenKinds[kind] = seconds }
         switch message {
         case .clock: clock.tick(at: seconds)
