@@ -11,11 +11,11 @@ struct WindowPictures {
 
     private let ports = (1...9).map { PortID(rawValue: $0) }
 
-    private func rig(select: Set<PortID>, _ change: (inout AppSettings) -> Void = { _ in }) -> Rig {
+    private func rig(select: Set<PortID>, settingsFile: String? = nil, _ change: (inout AppSettings) -> Void = { _ in }) -> Rig {
         let names = ["Hapax", "MIDI Cake", "TEO-5", "Port 4"]
         let sources = names.enumerated().map { source(ports[$0], $1, device: "mioXL", online: $0 != 3) }
             + [source(ports[4], "Faderfox PC12", device: "USB")]
-        return Rig(sources: sources, select: select, change)
+        return Rig(sources: sources, select: select, settingsFile: settingsFile, change)
     }
 
     private func picture(
@@ -28,6 +28,12 @@ struct WindowPictures {
     func pictures() async throws {
         let first = Rig(sources: [], select: [])
         try picture(first, "no-sources")
+        try picture(Rig(select: [], settingsFile: "damaged"), "settings-notice", size: CGSize(width: 900, height: 600))
+        let damaged = rig(select: [ports[0]], settingsFile: "damaged")
+        damaged.model.setSelected([ports[0]], true)
+        damaged.model.start()
+        for channel in 0..<UInt32(3) { try await damaged.send(noteOn(60, channel: channel), to: ports[0]) }
+        try picture(damaged, "settings-notice-panels", size: CGSize(width: 900, height: 600))
         try picture(rig(select: []), "nothing-selected")
         try picture(rig(select: [ports[0], ports[4]]), "stopped")
 

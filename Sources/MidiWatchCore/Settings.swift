@@ -294,6 +294,7 @@ public final class SettingsStore: Sendable {
         var isScheduled = false
         /// The file could not be read, or not be understood, and must not be written over.
         var mustMoveAside = false
+        var keptFile: URL?
     }
 
     private let state = Mutex(State())
@@ -323,6 +324,9 @@ public final class SettingsStore: Sendable {
         self.files = files
     }
 
+    /// Where the file is that the last `load` could not use; nil when it could.
+    public var keptFile: URL? { state.withLock { $0.keptFile } }
+
     private var file: URL { directory.appending(path: "settings.json", directoryHint: .notDirectory) }
 
     /// The defaults if there is no file. Also if it cannot be understood, which moves it to
@@ -331,7 +335,10 @@ public final class SettingsStore: Sendable {
     /// cannot be moved is not written over.
     public func load() -> AppSettings {
         queue.sync {
-            state.withLock { $0.mustMoveAside = false }
+            state.withLock {
+                $0.mustMoveAside = false
+                $0.keptFile = nil
+            }
             let data: Data
             do {
                 data = try files.read(file)
@@ -339,7 +346,7 @@ public final class SettingsStore: Sendable {
                 return AppSettings()
             } catch {
                 Self.log.error("settings not read: \(error)")
-                state.withLock { $0.mustMoveAside = true }
+                keep()
                 return AppSettings()
             }
             do {
@@ -349,7 +356,7 @@ public final class SettingsStore: Sendable {
             } catch {
                 Self.log.error("damaged settings: \(error)")
             }
-            state.withLock { $0.mustMoveAside = true }
+            keep()
             do {
                 try moveAsideIfNeeded()
             } catch {
@@ -407,13 +414,22 @@ public final class SettingsStore: Sendable {
         }
     }
 
+    private func keep() {
+        state.withLock {
+            $0.mustMoveAside = true
+            $0.keptFile = file
+        }
+    }
+
     private func moveAsideIfNeeded() throws {
         guard state.withLock({ $0.mustMoveAside }) else { return }
+        var kept: URL?
         let bad = file.appendingPathExtension("bad")
         var target = bad, number = 1
         while true {
             do {
                 try files.move(file, target)
+                kept = target
                 break
             } catch CocoaError.fileWriteFileExists {
                 number += 1
@@ -423,6 +439,9 @@ public final class SettingsStore: Sendable {
                 break
             }
         }
-        state.withLock { $0.mustMoveAside = false }
+        state.withLock {
+            $0.mustMoveAside = false
+            $0.keptFile = kept
+        }
     }
 }

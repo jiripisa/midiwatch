@@ -379,6 +379,24 @@ struct WindowTests {
         #expect(rig.holdsBegun.filter { $0 == .idleDisplaySleepDisabled }.count == 3)
     }
 
+    @Test("The user is told once of settings that could not be used, and where they are; monitoring does not wait for it")
+    func settingsNotice() async throws {
+        let rig = Rig(select: [], settingsFile: #"{"version": 99}"#)
+        let model = try #require(rig.model)
+        #expect(model.keptSettings?.lastPathComponent == "settings.json.bad")
+        model.setSelected([portA], true)
+        model.start()
+        #expect(model.isRunning && rig.capture.connected == [portA] && model.keptSettings != nil)
+        model.dismissSettingsNotice()
+        model.refresh()
+        #expect(model.keptSettings == nil)
+        model.stop()
+        model.saveSettings()
+        let again = Rig(select: [], directory: rig.directory)
+        #expect(again.model.keptSettings == nil && again.model.settings.selectedPorts == [portA])
+        #expect(Rig().model.keptSettings == nil)
+    }
+
     @Test("What the window's controls set is there after a relaunch")
     func persistence() throws {
         let first = Rig(select: [])

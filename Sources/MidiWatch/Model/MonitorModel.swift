@@ -57,6 +57,8 @@ final class MonitorModel {
     private(set) var gridPort: PortID?
     /// The selected ports that have sent a clock, in the order they were first seen.
     private(set) var clockPorts: [PortID] = []
+    /// The settings file that could not be used, for the user to be told of; nil once they have been.
+    private(set) var keptSettings: URL?
     /// A change takes effect at once and is saved.
     var settings: AppSettings {
         didSet { settingsChanged(from: oldValue) }
@@ -86,6 +88,7 @@ final class MonitorModel {
         self.store = store
         self.activity = activity
         settings = store.load()
+        keptSettings = store.keptFile
         time = DisplayTime(now: engine.now, grid: nil)
         engine.setSelection(settings.selectedPorts)
         activity.keepsDisplayAwake = settings.keepDisplayAwake
@@ -247,6 +250,11 @@ final class MonitorModel {
         store.flush()
     }
 
+    /// The user has read it.
+    func dismissSettingsNotice() {
+        keptSettings = nil
+    }
+
     /// To be called after every change of the MIDI setup. Reads the list of sources itself, as an
     /// older one could tell the engine that a port has gone that is back already.
     func sourcesChanged() {
@@ -267,6 +275,8 @@ final class MonitorModel {
     @discardableResult
     func refresh() -> Bool {
         var hasChanged = false
+        // It may have been moved when others were saved.
+        if keptSettings != nil, let kept = store.keptFile, kept != keptSettings { keptSettings = kept }
         let summaries = engine.summaries().filter { settings.selectedPorts.contains($0.id) }
         let known = Set(summaries.map(\.id))
         for id in ports.keys where !known.contains(id) { ports[id] = nil }

@@ -11,6 +11,7 @@ struct CanvasView: View {
         VStack(spacing: 0) {
             // Keeps the panels out from under the toolbar, where "Follow activity" would scroll them.
             Divider()
+            if let file = model.keptSettings { SettingsNotice(file: file) }
             if let empty = model.emptyCanvas {
                 EmptyCanvasView(reason: empty)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -20,6 +21,35 @@ struct CanvasView: View {
             if !model.hiddenPanels.isEmpty { HiddenStrips() }
         }
         .background(Theme.background.color, ignoresSafeAreaEdges: .all)
+    }
+}
+
+/// Says that the settings could not be used, until the user closes it.
+private struct SettingsNotice: View {
+
+    @Environment(MonitorModel.self) private var model
+    let file: URL
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.yellow)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("MidiWatch started with default settings, as it could not use the saved ones: they are damaged or of a newer version.")
+                Text(verbatim: "They are kept in \((file.path as NSString).abbreviatingWithTildeInPath)")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+            IconButton(title: "Close", systemImage: "xmark", help: "Close this message", action: model.dismissSettingsNotice)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Theme.panel.color)
+        .overlay(alignment: .bottom) { Divider() }
     }
 }
 

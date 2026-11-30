@@ -53,10 +53,11 @@ final class Rig {
     /// How many packets of each port are in its state.
     private let applied: AppliedPackets
 
-    /// `select` is the selection that was saved by an earlier run.
+    /// `select` is the selection that was saved by an earlier run. `settingsFile` is what the settings file
+    /// has instead.
     init(
         sources: [MIDISourceInfo] = [source(portA, "A"), source(portB, "B")], select: Set<PortID> = [portA, portB],
-        directory: URL? = nil, _ change: (inout AppSettings) -> Void = { _ in }
+        directory: URL? = nil, settingsFile: String? = nil, _ change: (inout AppSettings) -> Void = { _ in }
     ) {
         self.sources = sources
         let directory = directory ?? FileManager.default.temporaryDirectory
@@ -74,6 +75,10 @@ final class Rig {
         if saved != first {
             store.save(saved)
             store.flush()
+        }
+        if let settingsFile {
+            try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try! Data(settingsFile.utf8).write(to: directory.appending(path: "settings.json"))
         }
         model = MonitorModel(
             engine: engine, sources: { [unowned self] in self.sources }, store: store,
