@@ -46,7 +46,7 @@ img { max-width: 100%; height: auto; }
 
 .masthead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: 1.5rem; }
 .brand { display: flex; align-items: center; gap: .6rem; color: var(--ink); text-decoration: none; font-weight: 650; }
-.brand img { width: 2rem; height: 2rem; }
+.brand img { width: 2rem; height: 2rem; border-radius: 22.5%; }
 .masthead nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .4rem 1.4rem; }
 .masthead nav a { color: var(--ink2); text-decoration: none; font-size: .95rem; }
 .masthead nav a:hover, .masthead nav a[aria-current] { color: var(--ink); }
