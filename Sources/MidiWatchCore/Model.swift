@@ -104,6 +104,9 @@ public struct RawPacket: Sendable {
     public var timestamp: UInt64
     public var wordCount: UInt8
     public var words: (UInt32, UInt32, UInt32, UInt32)
+    /// All that its ring had lost before this one came; set by the ring. (It takes no room, as it fits
+    /// into the padding.)
+    package var totalLost: UInt32 = 0
 
     public init(timestamp: UInt64, wordCount: UInt8, words: (UInt32, UInt32, UInt32, UInt32)) {
         self.timestamp = timestamp
@@ -117,5 +120,14 @@ public struct RawPacket: Sendable {
         RawPacket(timestamp: timestamp, wordCount: 0, words: (0, 0, 0, 0))
     }
 
-    public var isBoundary: Bool { wordCount == 0 }
+    /// Stands where messages were lost. No ring holds one; what reads the rings makes it.
+    package static func loss(_ count: UInt32, at timestamp: UInt64) -> RawPacket {
+        RawPacket(timestamp: timestamp, wordCount: 0, words: (count, 0, 0, 0))
+    }
+
+    /// A boundary or a loss.
+    package var isMark: Bool { wordCount == 0 }
+    public var isBoundary: Bool { isMark && words.0 == 0 }
+    /// Of a loss, how many messages.
+    package var lossCount: Int { Int(words.0) }
 }

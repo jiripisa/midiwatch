@@ -3,7 +3,8 @@ import Synchronization
 /// A lock-free queue between one producer (CoreMIDI's receive thread) and one consumer (the
 /// thread that processes the messages). All storage is allocated in `init`.
 ///
-/// The ring never drops what it holds: when it is full, the new packet is rejected and counted.
+/// The ring never drops what it holds: when it is full, the new packet is rejected and counted. Each
+/// item knows the count at its time (`RawPacket.totalLost`), which tells where the lost ones would be.
 ///
 /// At most one thread at a time may push, and at most one may drain or discard.
 public final class PacketRing: @unchecked Sendable {
@@ -98,8 +99,7 @@ package struct PacketRingProducer: @unchecked Sendable {
             storage.pointee.lost.add(1, ordering: .relaxed)
             return false
         }
-        storage.pointee.slots[storage.pointee.slot(tail)] = p
-        storage.pointee.tail.store(tail &+ 1, ordering: .releasing)
+        storage.pointee.write(p, at: tail)
         return true
     }
 
@@ -110,8 +110,7 @@ package struct PacketRingProducer: @unchecked Sendable {
         if tail > 0, storage.pointee.slots[storage.pointee.slot(tail &- 1)].isBoundary { return }
         // The slot is free: the last item is a packet (or there is none), and its push has seen, with
         // acquire, a `head` that leaves at most `capacity` slots in use with it.
-        storage.pointee.slots[storage.pointee.slot(tail)] = .boundary(at: timestamp)
-        storage.pointee.tail.store(tail &+ 1, ordering: .releasing)
+        storage.pointee.write(.boundary(at: timestamp), at: tail)
     }
 }
 
@@ -150,6 +149,14 @@ private struct RingStorage: ~Copyable {
 
     func slot(_ index: UInt) -> Int {
         Int(index % (capacity + 1))
+    }
+
+    /// For the producer, with its `tail`. The slot must be free.
+    func write(_ p: RawPacket, at index: UInt) {
+        slots[slot(index)] = p
+        // Relaxed: only the producer writes `lost`.
+        slots[slot(index)].totalLost = UInt32(truncatingIfNeeded: lost.load(ordering: .relaxed))
+        tail.store(index &+ 1, ordering: .releasing)
     }
 
     deinit {

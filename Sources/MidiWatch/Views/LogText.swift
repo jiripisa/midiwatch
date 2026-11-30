@@ -47,19 +47,22 @@ struct LogRowText: Equatable {
     /// The history knows that there was an interruption, not why.
     static let gap = "Interruption"
 
-    let isGap: Bool
+    /// Of an interruption or a loss, which have nothing else.
+    let marker: String?
+    let isLoss: Bool
     /// The line of the entry, then the raw messages of a composed line.
     let lines: [Line]
     let hex: [String]
 
     init(_ entry: LogEntry, raw: [LogEntry]?, showsGroup: Bool, date: (Double) -> Date?) {
-        isGap = entry.isGap
+        marker = !entry.isGap ? nil : entry.lost > 0 ? Formatting.lost(entry.lost) : Self.gap
+        isLoss = entry.lost > 0
         lines = entry.isGap ? [] : [Line(entry, raw: false, showsGroup: showsGroup, date: date)]
             + (raw ?? []).map { Line($0, raw: true, showsGroup: showsGroup, date: date) }
         hex = entry.keptSysEx.map { Formatting.sysExLines($0.content, $0.extent) } ?? []
     }
 
-    var spoken: String { isGap ? Self.gap : (lines.map(\.spoken) + hex).joined(separator: "; ") }
+    var spoken: String { marker ?? (lines.map(\.spoken) + hex).joined(separator: "; ") }
 
     /// What the row takes, without its text.
     static func height(_ entry: LogEntry, rawCount: Int) -> Double {

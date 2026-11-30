@@ -265,6 +265,19 @@ struct LogTableTests {
         close()
     }
 
+    @Test("The line of an interruption says so, and that of a loss how much was lost")
+    func markers() {
+        var history = History()
+        history.append(.start, at: 0)
+        history.appendGap(at: 0)
+        history.appendLoss(1234, at: 0)
+        let texts = history.entries(matching: Set(MessageKind.allCases), limit: 3, before: nil)
+            .map { LogRowText($0, raw: nil, showsGroup: false, date: { _ in nil }) }
+        #expect(texts.map(\.marker) == ["1234 messages lost", "Interruption", nil])
+        #expect(texts.map(\.isLoss) == [true, false, false])
+        #expect(texts.prefix(2).map(\.spoken) == ["1234 messages lost", "Interruption"])
+    }
+
     @Test("A row is as high as what it shows", arguments: [0, 4, 14, 15, 62, 63, 78])
     func rowHeight(bytes: Int) throws {
         var history = History()

@@ -263,11 +263,13 @@ private final class EngineThread {
         var isConnected = false
         /// Nil while disconnected.
         var link: LinkStatus?
-        /// Taken out of the ring but not yet in the state, from index `next`.
+        /// Taken out of the ring but not yet in the state, from index `next`, with losses in their places.
         var pending: [RawPacket] = []
         var next = 0
         /// Losses in earlier rings, less what a reset has cleared. With the ring's own they make `lost`.
         var lostOffset = 0
+        /// Of what this ring has lost, how much is told by the marks in `pending` and in the state.
+        var lostTold = 0
         /// What the readers should see, and what they see. They differ only until the next `apply`.
         var status = Status()
         var shownStatus = Status()
@@ -409,7 +411,8 @@ private final class EngineThread {
             port.ring?.discardAll()
             port.pending.removeAll()
             port.next = 0
-            port.lostOffset = -(port.ring?.lost ?? 0)
+            port.lostTold = port.ring?.lost ?? 0
+            port.lostOffset = -port.lostTold
             port.status.lost = 0
             port.shownStatus.lost = 0
             // The old state is freed after the lock, it may be large.
@@ -451,7 +454,10 @@ private final class EngineThread {
         if !port.isConnected { port.ring?.discardAll() }
         do {
             let ring = try capture.connect(port.id)
-            if let old = port.ring, old !== ring { port.lostOffset += old.lost }
+            if let old = port.ring, old !== ring {
+                port.lostOffset += old.lost
+                port.lostTold = 0
+            }
             port.ring = ring
             port.isConnected = true
             setLink(port, capture.linkStatus(port.id) ?? .waiting)
@@ -504,7 +510,21 @@ private final class EngineThread {
 
     private func pull(_ port: Port) {
         guard port.isConnected, let ring = port.ring else { return }
-        _ = ring.drain { port.pending.append($0) }
+        // Read before the packets: of what was lost until now, those that come after it know.
+        let lost = ring.lost
+        _ = ring.drain { packet in
+            tellLoss(port, upTo: Int(packet.totalLost), at: packet.timestamp)
+            port.pending.append(packet)
+        }
+        // What none of them knows was lost after them.
+        tellLoss(port, upTo: lost, at: mach_absolute_time())
+    }
+
+    /// The ring was full, so the loss began right after the packet before it, if that one is known.
+    private func tellLoss(_ port: Port, upTo total: Int, at timestamp: UInt64) {
+        guard total > port.lostTold else { return }
+        port.pending.append(.loss(UInt32(total - port.lostTold), at: port.pending.last?.timestamp ?? timestamp))
+        port.lostTold = total
     }
 
     /// Moves the pulled packets and the status into the state. Unless it may wait for a reader, it
@@ -524,9 +544,13 @@ private final class EngineThread {
                 for index in batch {
                     let packet = port.pending[index]
                     let time = hostSeconds(packet.timestamp)
-                    if packet.isBoundary {
+                    if packet.isMark {
                         contents.state.breakContinuity(at: time)
-                        contents.state.markGap(at: time)
+                        if packet.isBoundary {
+                            contents.state.markGap(at: time)
+                        } else {
+                            contents.state.history.appendLoss(packet.lossCount, at: time)
+                        }
                         isChanged = true
                         continue
                     }
@@ -542,7 +566,7 @@ private final class EngineThread {
             port.next = batch.upperBound
             if let onApplied {
                 let time = now()
-                for index in batch where !port.pending[index].isBoundary {
+                for index in batch where !port.pending[index].isMark {
                     onApplied(port.id, time - hostSeconds(port.pending[index].timestamp))
                 }
             }

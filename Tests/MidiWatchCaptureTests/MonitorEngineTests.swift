@@ -390,7 +390,7 @@ struct MonitorEngineTests {
         })
         let engine = running(source)
         #expect(await waitUntil { engine.summary(portA)?.lost == 6 })
-        #expect(engine.count(portA) == 4)
+        #expect(engine.count(portA) == 5 && engine.lines(portA).last?.lost == 6)
         #expect(engine.read(portA) { $0.lost } == 6)
         let version = engine.summary(portA)?.version
         engine.stop()
@@ -521,8 +521,9 @@ struct MonitorEngineTests {
             ring.markBoundary(at: mach_absolute_time())
         })
         let engine = running(source)
-        #expect(await waitUntil { engine.count(portA) == 5 })
-        #expect(seen(engine) == (0, [false, false, false, false, true]))
+        #expect(await waitUntil { engine.count(portA) == 6 })
+        #expect(seen(engine) == (0, [false, false, false, false, true, true]))
+        #expect(engine.lines(portA).map(\.lost) == [0, 0, 0, 0, 1, 0])
         #expect(engine.summary(portA)?.lost == 1)
     }
 
@@ -608,6 +609,86 @@ struct MonitorEngineTests {
         #expect(engine.count(portA) == 0)
         source.push(portA, cc(9))
         #expect(await waitUntil { engine.count(portA) == 1 })
+    }
+
+    /// What the log says, in short.
+    private func told(_ engine: MonitorEngine, _ port: PortID = portA) -> [String] {
+        engine.lines(port).map {
+            $0.lost > 0 ? Formatting.lost($0.lost) : $0.isGap ? "GAP" : Formatting.log($0).message + " " + Formatting.log($0).value
+        }
+    }
+
+    /// Runs `body` while the engine's thread cannot take anything out of the rings.
+    private func whileBusy(_ engine: MonitorEngine, _ body: () async throws -> Void) async throws {
+        let reader = Reader(engine, portB)
+        // It has to wait for the reader.
+        let command = Task.detached { engine.portDisappeared(portB) }
+        try await Task.sleep(for: .milliseconds(100))
+        try await body()
+        reader.finish()
+        await command.value
+        engine.portReappeared(portB)
+    }
+
+    @Test("What an overflow has lost is in the log in its place; notes end there and what is unfinished is not continued")
+    func lossInTheLog() async throws {
+        let source = FakeSource(capacity: 8)
+        let engine = running(source, [portA, portB])
+        try await whileBusy(engine) {
+            source.push(portA, noteOn)
+            source.push(portA, 0x20B0_6301)   // CC 99, 98: the selection of an NRPN
+            source.push(portA, 0x20B0_6202)
+            source.push(portA, 0x3016_0102, 0x0304_0506)
+            for n in 0..<7 { source.push(portA, cc(n)) }
+        }
+        #expect(await waitUntil { engine.summary(portA)?.lost == 3 })
+        source.push(portA, 0x20B0_0603)
+        source.push(portA, 0x3032_0708, 0)
+        #expect(await waitUntil { engine.count(portA) == 11 })
+        #expect(told(engine) == [
+            "Note on 60 (C4) 100", "CC 99 1", "CC 98 2", "CC 74 0", "CC 74 1", "CC 74 2", "CC 74 3",
+            "SysEx, unfinished 7 bytes", "3 messages lost", "CC 6 3", "SysEx fragment 3 bytes, without its start",
+        ])
+        #expect(engine.read(portA) { $0.notes.sounding().isEmpty } == true)
+        #expect(engine.read(portA) { $0.notes.spans(in: 0...1e12).contains { $0.end == nil } } == false)
+        expectOrderedTimes(engine)
+        // Nothing more is said of the same loss.
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(engine.count(portA) == 11 && engine.summary(portA)?.lost == 3)
+    }
+
+    @Test("A loss between messages that are still in the ring is told between them, and the next one anew")
+    func lossBetweenMessages() async throws {
+        let source = FakeSource(capacity: 4)
+        let engine = running(source, [portA, portB])
+        try await whileBusy(engine) {
+            for n in 0..<6 { source.push(portA, cc(n)) }
+            // Room for more, as if the engine had been at it for a moment.
+            source.ring(portA)?.discardAll()
+            for n in 6..<8 { source.push(portA, cc(n)) }
+        }
+        #expect(await waitUntil { engine.count(portA) == 3 })
+        #expect(told(engine) == ["2 messages lost", "CC 74 6", "CC 74 7"])
+        try await whileBusy(engine) { for n in 0..<5 { source.push(portA, cc(n)) } }
+        #expect(await waitUntil { engine.count(portA) == 8 })
+        #expect(told(engine).suffix(2) == ["CC 74 3", "1 message lost"])
+        #expect(engine.summary(portA)?.lost == 3)
+    }
+
+    @Test("A reset forgets losses; the next one is told with its own count")
+    func lossAfterReset() async throws {
+        let source = FakeSource(capacity: 4)
+        let engine = running(source, [portA, portB])
+        try await whileBusy(engine) { for n in 0..<6 { source.push(portA, cc(n)) } }
+        #expect(await waitUntil { engine.summary(portA)?.lost == 2 })
+        engine.reset()
+        #expect(engine.count(portA) == 0)
+        source.push(portA, cc(9))
+        #expect(await waitUntil { engine.count(portA) == 1 })
+        #expect(told(engine) == ["CC 74 9"])
+        try await whileBusy(engine) { for n in 0..<5 { source.push(portA, cc(n)) } }
+        #expect(await waitUntil { engine.count(portA) == 6 })
+        #expect(told(engine).last == "1 message lost" && engine.summary(portA)?.lost == 1)
     }
 
     @Test("A reader that stays too long delays only its own port, and nothing is lost")

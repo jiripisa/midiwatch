@@ -9,15 +9,17 @@ public struct LogEntry: Identifiable, Sendable {
     public internal(set) var message: MIDIMessage
     /// The raw entries of a composed line in order, including its own id; empty otherwise.
     public internal(set) var rawIDs: [Int]
-    /// A marker for an interruption; `raw` and `message` are `.other([])`.
+    /// A marker for an interruption or a loss; `raw` and `message` are `.other([])`.
     public let isGap: Bool
+    /// How many messages were lost here, 0 for all but a loss.
+    public let lost: Int
     /// What arrived of a SysEx message, also when its content was dropped; nil for other messages.
     public let sysEx: SysExExtent?
 
     /// `message` is `raw` unless it is given.
     init(
         id: Int, time: Double, raw: MIDIMessage, message: MIDIMessage? = nil, rawIDs: [Int] = [], isGap: Bool = false,
-        sysEx: SysExExtent? = nil
+        lost: Int = 0, sysEx: SysExExtent? = nil
     ) {
         self.id = id
         self.time = time
@@ -25,6 +27,7 @@ public struct LogEntry: Identifiable, Sendable {
         self.message = message ?? raw
         self.rawIDs = rawIDs
         self.isGap = isGap
+        self.lost = lost
         self.sysEx = sysEx
     }
 
@@ -114,12 +117,18 @@ public struct History: Sendable {
     }
 
     /// Stores a marker for an interruption: monitoring restarting after Stop, or a new link to the
-    /// source. When the newest entry is a gap already, that one stands for both.
+    /// source. When the newest entry is one already, that stands for both.
     @discardableResult
     public mutating func appendGap(at time: Double) -> Int {
         let newest = nextID - 1
-        if entry(id: newest)?.isGap == true { return newest }
+        if let entry = entry(id: newest), entry.isGap, entry.lost == 0 { return newest }
         return store { LogEntry(id: $0, time: time, raw: .other([]), isGap: true) }
+    }
+
+    /// Stores a marker for messages that were lost before they were read.
+    @discardableResult
+    public mutating func appendLoss(_ count: Int, at time: Double) -> Int {
+        store { LogEntry(id: $0, time: time, raw: .other([]), isGap: true, lost: count) }
     }
 
     /// Turns entry `id` into the composed line `parameter` and marks the claimed entries as its parts.

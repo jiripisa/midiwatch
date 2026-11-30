@@ -131,6 +131,18 @@ struct HistoryTests {
         #expect(h.entry(id: g) != nil)
     }
 
+    @Test("a loss is a marker with its count, whatever the filter, and no interruption stands for it")
+    func loss() {
+        var h = History()
+        let first = h.appendLoss(3, at: 1)
+        #expect(h.entry(id: first)?.lost == 3 && h.entry(id: first)?.isGap == true && h.entry(id: first)?.time == 1)
+        #expect(h.appendLoss(2, at: 2) != first)
+        let gap = h.appendGap(at: 3)
+        #expect(h.entry(id: gap)?.lost == 0)
+        #expect(h.appendGap(at: 4) == gap)
+        #expect(h.entries(matching: [], limit: 9, before: nil).map(\.lost) == [0, 2, 3])
+    }
+
     @Test("two gaps never stand next to each other, the first one stays")
     func adjacentGaps() {
         var h = History(maxMessages: 3)

@@ -307,9 +307,9 @@ private final class LogDrawing: NSView {
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         let primary = NSColor.labelColor.cgColor, secondary = NSColor.secondaryLabelColor.cgColor
         for row in rows {
-            guard !row.text.isGap else {
-                context.setFillColor(secondary)
-                drawGap(row.top, context)
+            if let marker = row.text.marker {
+                context.setFillColor(row.text.isLoss ? NSColor.systemOrange.cgColor : secondary)
+                draw(marker: marker, row.top, context)
                 continue
             }
             var y = row.top
@@ -347,10 +347,10 @@ private final class LogDrawing: NSView {
         draw(line.message, x, end - valueWidth - LogColumns.spacing - x)
     }
 
-    private func drawGap(_ top: Double, _ context: CGContext) {
-        let width = Self.hex.width(LogRowText.gap)
+    private func draw(marker: String, _ top: Double, _ context: CGContext) {
+        let width = Self.hex.width(marker)
         let start = ((bounds.width - width) / 2).rounded(), end = bounds.width - LogColumns.trailing
-        Self.hex.draw(LogRowText.gap, x: start, y: top, height: LogColumns.rowHeight, width: width, in: context)
+        Self.hex.draw(marker, x: start, y: top, height: LogColumns.rowHeight, width: width, in: context)
         context.setFillColor(NSColor(Theme.panelEdge.color).cgColor)
         let y = top + (LogColumns.rowHeight / 2).rounded()
         context.fill(CGRect(x: LogColumns.padding, y: y, width: max(start - 8 - LogColumns.padding, 0), height: 1))

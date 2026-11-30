@@ -103,7 +103,7 @@ CoreMIDI receive block -> lock-free ring per port -> processing off the main thr
 ```
 
 - [A] Receive through `MIDIInputPortCreateWithProtocol` / `MIDIEventList`. Each port is read in its own protocol (`kMIDIPropertyProtocolID`), since CoreMIDI otherwise converts. [C] A protocol change on a live endpoint is observed and the port reconnected.
-- [A] If a ring overflows, the panel shows the number of lost messages.
+- [A] If a ring overflows, the panel shows the number of lost messages. [C] The log says it where they were lost, and what was sounding or unfinished ends there.
 - [A] SwiftUI for the window, controls, knobs and texts; Metal for keyboards and rolls.
 - [C] Separate modules: capture, processing (pure, fed by recorded or synthetic events), rendering layout (pure), UI.
 - [C] Drawing target: 10 open rolls at 60 fps at 4K on an Apple Silicon Mac, checked by the developer with synthetic load; the studio Mac model is unknown.

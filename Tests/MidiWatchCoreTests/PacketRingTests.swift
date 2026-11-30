@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import MidiWatchCore
 
@@ -51,6 +52,50 @@ struct PacketRingTests {
         #expect(seen == [0, 1, 2, 3])
         #expect(ring.push(packet(5)))
         #expect(ring.lost == 1)
+    }
+
+    @Test("Each packet and boundary knows what was lost before it; it takes no room")
+    func totalLost() {
+        let ring = PacketRing(capacity: 4)
+        func totals() -> [UInt32] {
+            var totals: [UInt32] = []
+            _ = ring.drain { totals.append($0.totalLost) }
+            return totals
+        }
+        for i in UInt32(1)...6 { _ = ring.push(packet(i)) }
+        #expect(totals() == [0, 0, 0, 0])
+        for i in UInt32(1)...5 { _ = ring.push(packet(i)) }
+        ring.markBoundary(at: 9)
+        #expect(totals() == [2, 2, 2, 2, 3])
+        _ = ring.push(packet(6))
+        #expect(totals() == [3])
+        #expect(MemoryLayout<RawPacket>.stride == 32)
+    }
+
+    @Test("Between two threads the losses are told where they were")
+    func lossesUnderLoad() {
+        let ring = PacketRing(capacity: 8)
+        let total: UInt32 = 200_000
+        let done = Atomic<Bool>(false)
+        let producer = Thread {
+            for i in 0..<total { _ = ring.push(self.packet(i)) }
+            done.store(true, ordering: .releasing)
+        }
+        producer.start()
+        var next: UInt32 = 0, told: UInt32 = 0, wrong = 0
+        func take() -> Int {
+            ring.drain { p in
+                next += p.totalLost - told
+                told = p.totalLost
+                if !isPacket(p, next) { wrong += 1 }
+                next += 1
+            }
+        }
+        while !done.load(ordering: .acquiring) { if take() == 0 { sched_yield() } }
+        _ = take()
+        #expect(wrong == 0)
+        #expect(Int(total) == Int(next) + ring.lost - Int(told))
+        #expect(ring.lost > 0)
     }
 
     @Test("The default capacity holds 2 s at 10,000 messages per second")
