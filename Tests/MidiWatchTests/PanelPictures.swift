@@ -215,6 +215,16 @@ struct PanelPictures {
         wide.model.settings[portA].enabledKinds = [.aftertouch, .notes]
         try await wide.overflow()
         try picture(wide, "lost")
+
+        // What did not complete, and what was lost.
+        let broken = self.rig { $0[portA] = PortSettings(enabledKinds: [.sysEx, .other], isLogOpen: true) }
+        try await broken.overflow()
+        for words in [(0x3026_0102, 0x0304_0506), (0x3032_0708, 0), (0x3016_7E7F, 0x0102_0304)] as [(UInt32, UInt32)] {
+            _ = broken.capture.ring(portA)?.push(RawPacket(timestamp: mach_absolute_time(), wordCount: 2, words: (words.0, words.1, 0, 0)))
+        }
+        try await broken.send(0x10F3_0500, 0x10F1_3500, 0x10F6_0000)
+        broken.model.stop()
+        try picture(broken, "broken")
     }
 
     @Test("window")
