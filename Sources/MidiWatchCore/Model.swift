@@ -64,6 +64,11 @@ public enum MIDIMessage: Equatable, Sendable {
     case continuePlay
     case stop
     case songPosition(UInt16)
+    case songSelect(UInt8)
+    case tuneRequest
+    /// One of the eight pieces of an MTC time, with its four bits.
+    case quarterFrame(piece: UInt8, value: UInt8)
+    case systemReset
     case activeSensing
     /// One UMP type 3 packet; `status` is 0 complete, 1 start, 2 continue, 3 end.
     case sysExFragment(group: UInt8, status: UInt8, bytes: [UInt8])
@@ -82,7 +87,7 @@ public enum MIDIMessage: Equatable, Sendable {
         case .start, .continuePlay, .stop, .songPosition: .transport
         case .activeSensing: nil
         case .sysExFragment, .sysEx: .sysEx
-        case .other: .other
+        case .songSelect, .tuneRequest, .quarterFrame, .systemReset, .other: .other
         }
     }
 

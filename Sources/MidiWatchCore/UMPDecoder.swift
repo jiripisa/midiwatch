@@ -29,10 +29,14 @@ public enum UMPDecoder {
         case 0xFB: return .continuePlay
         case 0xFC: return .stop
         case 0xFE: return .activeSensing
+        case 0xFF: return .systemReset
+        case 0xF1: return .quarterFrame(piece: UInt8((w0 >> 12) & 0x7), value: UInt8((w0 >> 8) & 0xF))
         case 0xF2:
             let lsb = UInt16((w0 >> 8) & 0x7F)
             let msb = UInt16(w0 & 0x7F)
             return .songPosition(lsb + msb * 128)
+        case 0xF3: return .songSelect(UInt8((w0 >> 8) & 0x7F))
+        case 0xF6: return .tuneRequest
         default: return .other([w0])
         }
     }

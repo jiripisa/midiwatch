@@ -151,6 +151,10 @@ struct FormattingTests {
         #expect(text(.continuePlay) == LogText(message: "Continue", value: ""))
         #expect(text(.stop) == LogText(message: "Stop", value: ""))
         #expect(text(.songPosition(20)) == LogText(message: "Song position", value: "20 (2.2)"))
+        #expect(text(.songSelect(5)) == LogText(message: "Song select", value: "5"))
+        #expect(text(.quarterFrame(piece: 3, value: 5)) == LogText(message: "MTC quarter frame 3", value: "5"))
+        #expect(text(.tuneRequest) == LogText(message: "Tune request", value: ""))
+        #expect(text(.systemReset) == LogText(message: "System reset", value: ""))
         #expect(text(.other([0x40A0_3C00, 0xFF])) == LogText(message: "Other", value: "40A03C00 000000FF"))
     }
 

@@ -121,10 +121,19 @@ struct UMPDecoderTests {
         #expect(UMPDecoder.decode(packet(0x10F2_0101)) == .songPosition(129))
     }
 
-    @Test("Other system messages decode as other")
-    func otherSystem() {
-        #expect(UMPDecoder.decode(packet(0x10F6_0000)) == .other([0x10F6_0000]))
-        #expect(UMPDecoder.decode(packet(0x10FF_0000)) == .other([0x10FF_0000]))
+    @Test("System common messages and System Reset, under the filter type other")
+    func systemCommon() {
+        #expect(UMPDecoder.decode(packet(0x10F1_3500)) == .quarterFrame(piece: 3, value: 5))
+        #expect(UMPDecoder.decode(packet(0x10F3_0500)) == .songSelect(5))
+        #expect(UMPDecoder.decode(packet(0x13F6_0000)) == .tuneRequest)
+        #expect(UMPDecoder.decode(packet(0x10FF_0000)) == .systemReset)
+        let messages: [MIDIMessage] = [.quarterFrame(piece: 0, value: 0), .songSelect(0), .tuneRequest, .systemReset]
+        #expect(messages.allSatisfy { $0.kind == .other && $0.channel == nil })
+    }
+
+    @Test("Undefined system messages decode as other", arguments: [0x10F4_0000, 0x10F5_0000, 0x10F9_0000, 0x10FD_0000] as [UInt32])
+    func undefinedSystem(word: UInt32) {
+        #expect(UMPDecoder.decode(packet(word)) == .other([word]))
     }
 
     @Test("Type 3 complete SysEx keeps only the declared bytes")

@@ -186,6 +186,10 @@ public enum Formatting {
         case .stop: LogText(message: "Stop", value: "")
         case .songPosition(let sixteenths):
             LogText(message: "Song position", value: "\(sixteenths) (\(position(SongPosition(sixteenths: sixteenths))))")
+        case .songSelect(let number): LogText(message: "Song select", value: String(number))
+        case .tuneRequest: LogText(message: "Tune request", value: "")
+        case .quarterFrame(let piece, let bits): LogText(message: "MTC quarter frame \(piece)", value: String(bits))
+        case .systemReset: LogText(message: "System reset", value: "")
         case .activeSensing: LogText(message: "Active Sensing", value: "")
         case .sysEx(let bytes), .sysExFragment(_, _, let bytes):
             sysEx(entry.sysEx ?? SysExExtent(length: bytes.count), isKept: !bytes.isEmpty)
