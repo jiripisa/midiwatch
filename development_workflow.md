@@ -2,8 +2,9 @@
 
 ## 1. Toolchain & Project Layout
 
-- Xcode command line tools (Swift 6), macOS 27+. No Xcode project: Swift
-  Package Manager builds the code, `build.sh` assembles the `.app` bundle.
+- Xcode (Swift 6; the command line tools alone are not enough, `actool` compiles the
+  app icon), macOS 27+. No Xcode project: Swift Package Manager builds the code,
+  `build.sh` assembles the `.app` bundle.
 
 ```
 midiwatch/
@@ -13,7 +14,7 @@ midiwatch/
 ├── Sources/MidiWatchLayout/    # where things are drawn (pure)
 ├── Sources/MidiWatch/          # the app: SwiftUI, AppKit, Metal (thin layer)
 ├── Tests/                      # Swift Testing, a target for each module
-├── Resources/               # Info.plist, entitlements, AppIcon.png (1024 px)
+├── Resources/               # Info.plist, entitlements, AppIcon.png (1024 px), AppIcon.icon
 ├── scripts/make_appcast.py  # Sparkle feed, called by build.sh dist
 ├── scripts/virtual-sources.swift  # virtual MIDI sources to try the app with
 ├── docs/                    # GitHub Pages website + manual
@@ -33,7 +34,9 @@ midiwatch/
 ### 2.1 App-bundle assembly (all modes)
 
 Executable → `Contents/MacOS`, `Resources/Info.plist` → `Contents/`,
-`Resources/AppIcon.png` → `AppIcon.icns` (sips + iconutil), Sparkle.framework →
+`Resources/AppIcon.icon` (Icon Composer document, with `Resources/AppIcon.png` copied
+into a temporary copy) → `Assets.car` + `AppIcon.icns` (`actool`, needs full Xcode;
+missing icon files or a failed compile stop the build), Sparkle.framework →
 `Contents/Frameworks` (XPC services removed; the app is unsandboxed), its
 licence text → `Contents/Resources/Sparkle-LICENSE.txt`, PkgInfo,
 then an ad-hoc signature with the entitlements. New resource files must be

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New app icon.
 - Monitor any number of MIDI ports at once, real and virtual, MIDI 1.0 and 2.0. Nothing is sent.
 - Panels appear with a port's first message and can be muted, hidden and filtered by message type.
 - Sections for each channel and for all channels together, with lit keys in the proportions of a real piano.

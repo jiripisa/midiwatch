@@ -22,7 +22,7 @@ Native macOS app (SwiftUI), built with Swift Package Manager and shell scripts; 
 
 ## Build and run
 
-You need the Xcode command line tools.
+You need Xcode (the command line tools alone cannot compile the app icon).
 
 ```
 ./run.sh            # debug build, runs in the terminal with logs (Ctrl+C quits)
