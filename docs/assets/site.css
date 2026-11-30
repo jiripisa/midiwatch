@@ -10,8 +10,8 @@
   --accent: #0b6b58;
   --accent-ink: #ffffff;
   /* Marks lie on screenshots, which are dark in both modes. */
-  --mark: #5ddbbd;
-  --mark-ink: #06251d;
+  --mark: #f2b85d;
+  --mark-ink: #2a1a02;
   --measure: 44rem;
   --gutter: clamp(1rem, 4vw, 3rem);
   color-scheme: light dark;
