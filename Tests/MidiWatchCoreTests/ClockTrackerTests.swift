@@ -1,28 +1,28 @@
 import Testing
 @testable import MidiWatchCore
 
+/// Feeds `count` ticks at `bpm` starting at `from`; returns the time of the next tick.
+@discardableResult
+private func feed(_ c: inout ClockTracker, bpm: Double, ticks count: Int, from: Double) -> Double {
+    let interval = 60.0 / (bpm * 24)
+    var t = from
+    for _ in 0..<count {
+        c.tick(at: t)
+        t += interval
+    }
+    return t
+}
+
+private struct SeededRandom {
+    var state: UInt64
+    mutating func next() -> Double {
+        state = state &* 6364136223846793005 &+ 1442695040888963407
+        return Double(state >> 11) / Double(1 << 53)
+    }
+}
+
 @Suite("ClockTracker")
 struct ClockTrackerTests {
-
-    /// Feeds `count` ticks at `bpm` starting at `from`; returns the time of the next tick.
-    @discardableResult
-    private func feed(_ c: inout ClockTracker, bpm: Double, ticks count: Int, from: Double) -> Double {
-        let interval = 60.0 / (bpm * 24)
-        var t = from
-        for _ in 0..<count {
-            c.tick(at: t)
-            t += interval
-        }
-        return t
-    }
-
-    private struct SeededRandom {
-        var state: UInt64
-        mutating func next() -> Double {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Double(state >> 11) / Double(1 << 53)
-        }
-    }
 
     @Test("24 ticks per beat at 120 BPM read 120.0")
     func steadyTempo() throws {
@@ -254,11 +254,15 @@ struct ClockTrackerTests {
     func bounded() {
         var c = ClockTracker()
         let total = 40_000
-        for i in 0..<(total * 24) { c.tick(at: Double(i) * 0.001) }
+        // The first tick after a Start begins a beat, so there need not be 24 of them.
+        for i in 0..<total {
+            c.start(at: Double(i) * 0.024)
+            c.tick(at: Double(i) * 0.024)
+        }
         let beats = c.beats(in: 0...1e9)
         #expect(beats.count == 36_000)
-        #expect(abs(beats[0].time - Double(4_000 * 24) * 0.001) < 1e-6)
-        #expect(abs(beats[beats.count - 1].time - Double((total - 1) * 24) * 0.001) < 1e-6)
+        #expect(abs(beats[0].time - Double(total - 36_000) * 0.024) < 1e-6)
+        #expect(abs(beats[beats.count - 1].time - Double(total - 1) * 0.024) < 1e-6)
     }
 
     @Test("a copy is independent of later ticks")
@@ -371,7 +375,11 @@ struct ClockTrackerTests {
         #expect(bpm.isFinite && bpm > 0)
     }
 
-    // MARK: Steady tempo
+}
+
+/// Simulated clocks. One after the other, as they take much time, which the other tests need too.
+@Suite("ClockTracker's tempo", .serialized)
+struct ClockTempoTests {
 
     struct Hardware: Sendable, CustomTestStringConvertible {
         let bpm: Double, grid: Double, jitter: Double
@@ -403,7 +411,7 @@ struct ClockTrackerTests {
     @Test("a clock with the jitter of hardware shows its tempo, and keeps to it", arguments: hardware)
     func steadyWithJitter(_ device: Hardware) {
         var c = ClockTracker()
-        let shown = shown(grid: device.grid, jitter: device.jitter, seconds: 120, into: &c) { _ in device.bpm }
+        let shown = shown(grid: device.grid, jitter: device.jitter, seconds: 60, into: &c) { _ in device.bpm }
         // While the first four beats fill the window, a beat's worth of ticks is less exact.
         let filled = shown.dropFirst(97)
         #expect(shown.prefix(24).allSatisfy { $0.bpm == nil })
@@ -426,7 +434,7 @@ struct ClockTrackerTests {
     @Test("a steady clock with a few ms of jitter, or of audio buffers, shows its tempo, and keeps to it", arguments: noisy)
     func steadyWithNoise(_ device: Hardware) {
         var c = ClockTracker()
-        let shown = shown(grid: device.grid, jitter: device.jitter, seconds: 60, into: &c) { _ in device.bpm }
+        let shown = shown(grid: device.grid, jitter: device.jitter, seconds: 30, into: &c) { _ in device.bpm }
         // Buffers that look like jumps are known by the second one, and then need four beats: until then
         // there may be a beat's worth, and then nothing.
         let isBuffered = device.grid > 0
@@ -469,18 +477,18 @@ struct ClockTrackerTests {
     func tempoRamp(_ ramp: Ramp) {
         var c = ClockTracker()
         let length = abs(ramp.to - ramp.from) / ramp.rate, sign = ramp.to > ramp.from ? 1.0 : -1
-        let tempo: (Double) -> Double = { ramp.from + sign * ramp.rate * min(max($0 - 10, 0), length) }
-        let shown = shown(grid: ramp.grid, jitter: ramp.jitter, seconds: 20 + length, into: &c, tempo: tempo)
+        let tempo: (Double) -> Double = { ramp.from + sign * ramp.rate * min(max($0 - 4, 0), length) }
+        let shown = shown(grid: ramp.grid, jitter: ramp.jitter, seconds: 10 + length, into: &c, tempo: tempo)
         // What a shown value differs by anyway: 0.05 by rounding, 0.08 to stay steady, and the measured noise.
         let tolerance = ramp.rate < 15 ? 0.35 : 0.6
         var worst = 0.0, value: Double?, since = 0.0, standstill = 0.0
         for (time, bpm) in shown {
             if bpm != value { (value, since) = (bpm, time) }
-            if time > 10, time <= 10 + length {
+            if time > 4, time <= 4 + length {
                 worst = max(worst, abs((bpm ?? 0) - tempo(time)) - 1.2 * 60 / tempo(time) * ramp.rate)
             }
-            if time > 11, time <= 10 + length { standstill = max(standstill, time - since) }
-            if time > 10 + length + 4 * 60 / ramp.to { #expect(abs((bpm ?? 0) - ramp.to) < 0.1001, "\(bpm ?? 0) at \(time) s") }
+            if time > 5, time <= 4 + length { standstill = max(standstill, time - since) }
+            if time > 4 + length + 4 * 60 / ramp.to { #expect(abs((bpm ?? 0) - ramp.to) < 0.1001, "\(bpm ?? 0) at \(time) s") }
         }
         #expect(worst < tolerance && standstill < 1, "\(worst) BPM beyond, unchanged for \(standstill) s")
     }

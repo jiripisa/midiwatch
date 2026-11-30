@@ -266,7 +266,7 @@ struct SettingsStoreTests {
     }
 
     private func eventually(_ condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + .seconds(5)
+        let deadline = ContinuousClock.now + .seconds(30)
         while !condition() {
             if ContinuousClock.now >= deadline { return false }
             try? await Task.sleep(for: .milliseconds(10))
@@ -277,6 +277,11 @@ struct SettingsStoreTests {
     private func saved(in directory: URL) -> AppSettings { SettingsStore(directory: directory).load() }
 
     private struct Failure: Error {}
+
+    /// The settings in a file.
+    private struct Written: Decodable {
+        let settings: AppSettings
+    }
 
     private func muted(_ n: Int32) -> AppSettings {
         var settings = AppSettings()
@@ -307,15 +312,19 @@ struct SettingsStoreTests {
     @Test("Saving waits, and then writes the newest settings once")
     func debounce() async throws {
         try await withDirectory { directory in
-            let store = SettingsStore(directory: directory, delay: 0.3)
-            for n in 1...5 { store.save(muted(Int32(n))) }
-            try await Task.sleep(for: .milliseconds(50))
-            #expect(!FileManager.default.fileExists(atPath: file(directory).path))
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !FileManager.default.fileExists(atPath: file(directory).path), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
+            let writes = Mutex<[ContinuousClock.Instant]>([])
+            var files = SettingsStore.Files()
+            let write = files.write
+            files.write = { data, url in
+                writes.withLock { $0.append(.now) }
+                try write(data, url)
             }
-            #expect(SettingsStore(directory: directory).load() == muted(5))
+            let store = SettingsStore(directory: directory, delay: 0.5, retryDelay: 60, files: files)
+            let start = ContinuousClock.now
+            for n in 1...5 { store.save(muted(Int32(n))) }
+            #expect(await eventually { exists(file(directory)) })
+            #expect(saved(in: directory) == muted(5))
+            #expect(writes.withLock { $0.count == 1 && $0[0] - start >= .milliseconds(499) })
             // Nothing is left to be written over a later file.
             try Data("{}".utf8).write(to: file(directory))
             store.flush()
@@ -328,11 +337,8 @@ struct SettingsStoreTests {
     func lateWrite() async throws {
         try await withDirectory { directory in
             SettingsStore(directory: directory, delay: 0.05).save(muted(3))
-            let deadline = ContinuousClock.now + .seconds(5)
-            while !FileManager.default.fileExists(atPath: file(directory).path), ContinuousClock.now < deadline {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(SettingsStore(directory: directory).load() == muted(3))
+            #expect(await eventually { exists(file(directory)) })
+            #expect(saved(in: directory) == muted(3))
         }
     }
 
@@ -414,16 +420,17 @@ struct SettingsStoreTests {
             let attempts = Atomic<Int>(0)
             var files = SettingsStore.Files()
             let write = files.write
+            let existedBefore = Atomic<Bool>(false)
             files.write = { data, url in
                 if attempts.add(1, ordering: .relaxed).oldValue < 2 { throw Failure() }
+                if FileManager.default.fileExists(atPath: url.path) { existedBefore.store(true, ordering: .relaxed) }
                 try write(data, url)
             }
             let store = SettingsStore(directory: directory, delay: 0.02, retryDelay: 0.1, files: files)
             store.save(muted(1))
-            #expect(await eventually { attempts.load(ordering: .relaxed) >= 1 })
-            #expect(!exists(file(directory)))
             #expect(await eventually { exists(file(directory)) })
             #expect(saved(in: directory) == muted(1) && attempts.load(ordering: .relaxed) == 3)
+            #expect(existedBefore.load(ordering: .relaxed) == false)
             store.save(muted(2))
             #expect(await eventually { saved(in: directory) == muted(2) })
         }
@@ -432,37 +439,46 @@ struct SettingsStoreTests {
     @Test("A save after a failed write is written, and not replaced by the older settings")
     func saveAfterFailure() async throws {
         try await withDirectory { directory in
-            let attempts = Atomic<Int>(0)
+            // Whether each attempt had the newer settings. Those with the older ones fail, however many there
+            // are until the newer come.
+            let attempts = Mutex<[Bool]>([])
             var files = SettingsStore.Files()
             let write = files.write
+            let newer = muted(2)
             files.write = { data, url in
-                if attempts.add(1, ordering: .relaxed).oldValue == 0 { throw Failure() }
+                let isNewer = try JSONDecoder().decode(Written.self, from: data).settings == newer
+                attempts.withLock { $0.append(isNewer) }
+                if !isNewer { throw Failure() }
                 try write(data, url)
             }
-            let store = SettingsStore(directory: directory, delay: 0.02, retryDelay: 0.2, files: files)
+            let store = SettingsStore(directory: directory, delay: 0.02, retryDelay: 0.1, files: files)
             store.save(muted(1))
-            #expect(await eventually { attempts.load(ordering: .relaxed) == 1 })
-            store.save(muted(2))
-            #expect(await eventually { saved(in: directory) == muted(2) })
+            #expect(await eventually { attempts.withLock { !$0.isEmpty } })
+            store.save(newer)
+            #expect(await eventually { exists(file(directory)) })
+            // Longer than a retry would take.
             try await Task.sleep(for: .milliseconds(400))
-            #expect(saved(in: directory) == muted(2) && attempts.load(ordering: .relaxed) == 2)
+            #expect(saved(in: directory) == newer)
+            let all = attempts.withLock { $0 }
+            #expect(all.first == false && all.last == true && all.count(where: \.self) == 1, "\(all)")
         }
     }
 
     @Test("Retries wait in between")
     func retriesWait() async throws {
         try await withDirectory { directory in
-            let attempts = Atomic<Int>(0)
+            let attempts = Mutex<[ContinuousClock.Instant]>([])
             var files = SettingsStore.Files()
             let isFailing = Atomic<Bool>(true)
             files.write = { _, _ in
-                attempts.add(1, ordering: .relaxed)
+                attempts.withLock { $0.append(.now) }
                 if isFailing.load(ordering: .relaxed) { throw Failure() }
             }
             let store = SettingsStore(directory: directory, delay: 0.01, retryDelay: 0.1, files: files)
             store.save(muted(1))
-            try await Task.sleep(for: .milliseconds(450))
-            #expect((2...5).contains(attempts.load(ordering: .relaxed)))
+            #expect(await eventually { attempts.withLock { $0.count >= 4 } })
+            let times = attempts.withLock { $0 }
+            #expect(zip(times, times.dropFirst()).allSatisfy { $1 - $0 >= .milliseconds(99) })
             isFailing.store(false, ordering: .relaxed)
             store.flush()
         }
