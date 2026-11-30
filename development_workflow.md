@@ -32,7 +32,8 @@ midiwatch/
 
 Executable → `Contents/MacOS`, `Resources/Info.plist` → `Contents/`,
 `Resources/AppIcon.png` → `AppIcon.icns` (sips + iconutil), Sparkle.framework →
-`Contents/Frameworks` (XPC services removed; the app is unsandboxed), PkgInfo,
+`Contents/Frameworks` (XPC services removed; the app is unsandboxed), its
+licence text → `Contents/Resources/Sparkle-LICENSE.txt`, PkgInfo,
 then an ad-hoc signature with the entitlements. New resource files must be
 copied in `build.sh` explicitly.
 

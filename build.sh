@@ -68,6 +68,14 @@ mkdir -p "$APP_BUNDLE/Contents/Frameworks"
 ditto "$SPARKLE_SRC" "$SPARKLE_FW"
 rm -rf "$SPARKLE_FW/Versions/B/XPCServices" "$SPARKLE_FW/XPCServices"
 
+# Sparkle's licence asks for its text to come with every copy.
+SPARKLE_LICENSE=".build/artifacts/sparkle/Sparkle/LICENSE"
+if [ ! -s "$SPARKLE_LICENSE" ]; then
+    echo "ERROR: Sparkle's licence text is missing ($SPARKLE_LICENSE); the app must not be built without it."
+    exit 1
+fi
+cp "$SPARKLE_LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
+
 # Sign Sparkle's pieces inside-out, then the framework (identity "-" = ad-hoc).
 sign_sparkle() {
     local identity="$1"; shift
