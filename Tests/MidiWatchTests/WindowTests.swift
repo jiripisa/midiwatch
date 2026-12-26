@@ -162,17 +162,19 @@ struct WindowTests {
         #expect(try group(rig).checkState(selected: rig.model.settings.selectedPorts) == .on)
     }
 
-    @Test("A click on it selects all ports, and none when all were; other devices stay")
+    @Test("A click on it selects all ports, and none when all were; other devices and ports not in the list stay")
     func groupToggle() throws {
+        let offline = PortID(rawValue: 4)
         let rig = Rig(sources: [
-            source(portA, "A"), source(portB, "B", online: false), source(portC, "C", device: "Other"),
-        ], select: [portA, portC])
+            source(portA, "A"), source(portB, "B"), source(portC, "C", device: "Other"),
+            source(offline, "D", online: false),
+        ], select: [portA, portC, offline])
         rig.model.toggle(try group(rig))
-        #expect(rig.model.settings.selectedPorts == [portA, portB, portC])
+        #expect(rig.model.settings.selectedPorts == [portA, portB, portC, offline])
         rig.model.toggle(try group(rig))
-        #expect(rig.model.settings.selectedPorts == [portC])
+        #expect(rig.model.settings.selectedPorts == [portC, offline])
         rig.model.toggle(try group(rig))
-        #expect(rig.model.settings.selectedPorts == [portA, portB, portC])
+        #expect(rig.model.settings.selectedPorts == [portA, portB, portC, offline])
     }
 
     @Test("A click while monitoring connects and disconnects the ports")

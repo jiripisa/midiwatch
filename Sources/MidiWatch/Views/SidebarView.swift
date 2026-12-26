@@ -68,7 +68,7 @@ private struct PortRowView: View {
             } else {
                 Text(port.name)
                     .lineLimit(1)
-                    .foregroundStyle(port.isOnline ? .primary : .secondary)
+                    .foregroundStyle(.primary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(.rect)
                     .onTapGesture(count: 2) { model.beginRename(port.id) }
@@ -78,7 +78,6 @@ private struct PortRowView: View {
             PortLamp(port: port.id)
             FilterButton(portName: port.name, enabledKinds: enabledKinds)
         }
-        .opacity(port.isOnline ? 1 : 0.5)
         .contextMenu {
             Button("Rename…") { model.beginRename(port.id) }
             Button("Use Original Name") { model.rename(port.id, to: "") }
@@ -97,7 +96,7 @@ private struct PortRowView: View {
 
     private var help: String {
         let original = port.name == port.portName ? nil : port.portName
-        return [original, port.isOnline ? nil : "Offline", "Double-click to rename"].compactMap(\.self).joined(separator: "\n")
+        return [original, "Double-click to rename"].compactMap(\.self).joined(separator: "\n")
     }
 
     private var isSelected: Binding<Bool> {

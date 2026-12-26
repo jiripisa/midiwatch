@@ -41,8 +41,8 @@ a finding. Start monitoring with the Start button; it never starts by itself.
 
 14. Unplug the USB cable of the mioXL or a controller, wait 5 s, plug it in again. *See:* its panel
     dims, the held note ends, the panel goes on by itself with the same name and settings, and the
-    log shows an "Interruption" line. A device whose ports stay in the Ports list while it is
-    unplugged (dimmed there) does the same. If you unplug it in the middle of a SysEx dump, the log
+    log shows an "Interruption" line. While it is unplugged, its ports are not in the Ports list;
+    they come back there checked. If you unplug it in the middle of a SysEx dump, the log
     has a line "SysEx, unfinished". [ ]
 15. Quit the mioXL's editor and open it again. *See:* nothing changes, or a short "Interruption" and
     then messages again. [ ]

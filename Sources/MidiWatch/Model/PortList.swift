@@ -8,8 +8,6 @@ struct PortRow: Identifiable, Equatable {
     let name: String
     /// The source's name.
     let portName: String
-    /// False also for a selected port whose source is away.
-    let isOnline: Bool
 }
 
 /// What the port list warns of.
@@ -37,19 +35,12 @@ struct PortGroup: Identifiable, Equatable {
         return count == 0 ? .off : count == ports.count ? .on : .mixed
     }
 
-    /// The sources by device, and the selected ports that are away, so that they can be deselected.
+    /// The sources that are online, by device. A selected port whose source is away or offline is not
+    /// listed; it stays selected, and is monitored again when it is back.
     static func groups(of sources: [MIDISourceInfo], settings: AppSettings) -> [PortGroup] {
-        let present = Set(sources.map(\.id))
-        let away = settings.selectedPorts.subtracting(present).map { id in
-            let saved = settings.ports[id]
-            let name = saved?.portName ?? "MIDI source"
-            return MIDISourceInfo(id: id, portName: name, deviceName: saved?.deviceName ?? name, isOnline: false)
-        }
-        return Dictionary(grouping: sources + away, by: \.deviceName)
+        Dictionary(grouping: sources.filter(\.isOnline), by: \.deviceName)
             .map { deviceName, sources in
-                let rows = sources.map {
-                    PortRow(id: $0.id, name: settings.name(of: $0.id), portName: $0.portName, isOnline: $0.isOnline)
-                }
+                let rows = sources.map { PortRow(id: $0.id, name: settings.name(of: $0.id), portName: $0.portName) }
                 return PortGroup(deviceName: deviceName, ports: rows.sorted {
                     ordered($0.portName, $1.portName) ?? ($0.id.rawValue < $1.id.rawValue)
                 })

@@ -96,31 +96,40 @@ struct MonitorModelTests {
 
     // MARK: Sources
 
-    @Test("The port list is grouped by device and sorted by name")
+    @Test("The port list is grouped by device and sorted by name; it has only the sources that are online")
     func portList() {
         let rig = Rig(sources: [
             source(portA, "Port 10", device: "mioXL"), source(PortID(rawValue: 5), "Keys", device: "Hapax"),
-            source(portB, "Port 2", device: "mioXL", online: false),
-        ], select: [portA])
+            source(portB, "Port 2", device: "mioXL"), source(PortID(rawValue: 6), "Port 3", device: "mioXL", online: false),
+            source(PortID(rawValue: 8), "Out", device: "Gone", online: false),
+        ], select: [portA, PortID(rawValue: 6)])
         #expect(rig.model.portGroups.map(\.deviceName) == ["Hapax", "mioXL"])
-        let ports = rig.model.portGroups[1].ports
-        #expect(ports.map(\.name) == ["Port 2", "Port 10"] && ports.map(\.isOnline) == [false, true])
+        #expect(rig.model.portGroups[1].ports.map(\.name) == ["Port 2", "Port 10"])
         rig.model.settings[portB].displayName = "Cake"
         #expect(rig.model.portGroups[1].ports.map(\.name) == ["Cake", "Port 10"])
         rig.model.settings[portB].displayName = ""
         #expect(rig.model.portGroups[1].ports.map(\.name) == ["Port 2", "Port 10"])
     }
 
-    @Test("A setup change reads the list as it is then; a selected port that is away stays in it, offline")
+    @Test("A setup change reads the list as it is then")
     func setupChange() {
         let rig = Rig(select: [portA])
         rig.sources = [source(PortID(rawValue: 9), "New", device: "Other")]
         #expect(rig.model.portGroups.map(\.deviceName) == ["Device"])
         rig.model.sourcesChanged()
-        #expect(rig.model.portGroups.map(\.deviceName) == ["Device", "Other"])
-        #expect(rig.model.portGroups[0].ports.map(\.name) == ["A"] && !rig.model.portGroups[0].ports[0].isOnline)
-        rig.model.setSelected([portA], false)
         #expect(rig.model.portGroups.map(\.deviceName) == ["Other"])
+    }
+
+    @Test("A selected port that is away or offline is not in the list, and is back in it still selected", arguments: [true, false])
+    func selectedAway(isPresent: Bool) {
+        let away = isPresent ? [source(portA, "A", online: false)] : []
+        let rig = Rig(sources: away + [source(portB, "B")], select: [portA])
+        #expect(rig.model.portGroups.flatMap(\.ports).map(\.name) == ["B"])
+        #expect(rig.model.settings.selectedPorts == [portA])
+        rig.sources = [source(portA, "A"), source(portB, "B")]
+        rig.model.sourcesChanged()
+        #expect(rig.model.portGroups.flatMap(\.ports).map(\.name) == ["A", "B"])
+        #expect(rig.model.settings.selectedPorts == [portA])
     }
 
     @Test("A source that goes offline or away ends its notes and dims its panel until it returns", arguments: [true, false])
@@ -192,7 +201,7 @@ struct MonitorModelTests {
         rig.sources = [source(new, "Port 1", device: "B")]
         rig.model.sourcesChanged()
         #expect(rig.model.settings.selectedPorts == [portA] && rig.capture.connected == [portA])
-        #expect(rig.model.portGroups.flatMap(\.ports).map(\.name) == ["TEO-5", "Port 1"])
+        #expect(rig.model.portGroups.flatMap(\.ports).map(\.name) == ["Port 1"])
     }
 
     // MARK: Panels

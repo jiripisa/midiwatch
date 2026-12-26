@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Ports list shows only the ports that are there. A selected port whose device is away stays selected and is monitored again when the device is back.
+
 ## 0.1.0 — 2026-11-30
 
 - Monitor any number of MIDI ports at once, real and virtual, MIDI 1.0 and 2.0. Nothing is sent.
