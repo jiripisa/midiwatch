@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1 — 2026-12-26
 
 - The Ports list shows only the ports that are there. A selected port whose device is away stays selected and is monitored again when the device is back.
 
